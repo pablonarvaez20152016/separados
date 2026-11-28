@@ -76,7 +76,10 @@ main:has(#app[hidden]) :is(#menuToggle, #newBtn) { display: none; }
 .quick-actions [data-action="details"] { min-width: 34px; }
 .row-actions summary { margin-top: 3px; color: var(--brand-strong); cursor: pointer; font-size: .82rem; font-weight: 650; }
 .row-actions .buttons { display: grid; gap: 4px; margin-top: 6px; }
-.row-actions button { padding: 5px 7px; font-size: .78rem; text-align: left; }
+.social-link { display: inline-flex; align-items: center; border-radius: 9px; padding: 8px 12px; font-size: .94rem; font-weight: 700; text-decoration: none; }
+.social-link:hover { background: var(--brand-soft); }
+.social-link:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.row-actions :is(button, .social-link) { padding: 5px 7px; font-size: .78rem; text-align: left; }
 .reservations-table .empty { padding: 16px; text-align: center; }
 #clientMatch:empty, #startDateHelp:empty { display: none; }
 @media (max-width: 450px) {
@@ -134,12 +137,7 @@ main:has(#app[hidden]) :is(#menuToggle, #newBtn) { display: none; }
   #reservationsView:not([hidden]) { grid-template-columns: minmax(0, 1fr); }
   .reservation-insights { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-@media (max-width: 640px) {
-  #app:not([hidden]), #app.sidebar-collapsed { grid-template-columns: minmax(0, 1fr); gap: 8px; }
-  .sidebar { position: static; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .sidebar .sidebar-action { margin-left: 0; }
-  #app.sidebar-collapsed .sidebar { grid-template-columns: repeat(6, minmax(0, 1fr)); }
-}
+
 @media (max-width: 440px) {
   .reservation-insights { grid-template-columns: minmax(0, 1fr); }
 }
@@ -219,11 +217,7 @@ input[type="file"][hidden] { display: none; }
 .auth-sync { margin: 12px 0; }
 #signupRecoveryCode { overflow-wrap: anywhere; }
 #signupRecoveryDialog .actions { flex-wrap: wrap; }
-@media (max-width: 640px) {
-  .settings-items:not([hidden]) { grid-column: 1 / -1; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  #app.sidebar-collapsed .sidebar { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  #app.sidebar-collapsed .settings-items:not([hidden]) { grid-template-columns: repeat(6, minmax(0, 1fr)); }
-}
+
 @media (min-width: 341px) and (max-width: 450px) {
   .topbar h1 { font-size: 1rem; line-height: 1.05; }
 }
@@ -237,9 +231,7 @@ input[type="file"][hidden] { display: none; }
 .reminder-message { padding: 12px; border: 1px solid var(--border); border-radius: 9px; background: var(--surface-muted); color: var(--text); }
 .reminder-links a:not([hidden]) { display: inline-block; padding: 8px 12px; border-radius: 8px; font-weight: 700; }
 .reminder-links a:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
-@media (max-width: 640px) {
-  #app.sidebar-collapsed .sidebar { grid-template-columns: repeat(5, minmax(0, 1fr)); }
-}
+
 #editor { max-width: 960px; }
 .editor-client { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .garment-fieldset {
@@ -328,11 +320,141 @@ body:has(dialog[open]) { overflow: hidden; }
 .detail-history time { font-size: .75rem; color: var(--text-muted); }
 .detail-empty { margin: 0; border-color: transparent; background: var(--brand-soft); }
 @media (max-width: 640px) {
-  dialog { inset: auto 0 0; width: 100%; max-width: none; max-height: 100dvh; margin: 0; border-radius: 16px 16px 0 0; }
   #detailDialog { padding: 14px; }
   .detail-heading { gap: 6px; }
   .detail-corner { max-width: 52%; gap: 4px; }
   .detail-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
   .detail-pending { grid-column: 1 / -1; }
   .detail-grid { grid-template-columns: minmax(0, 1fr); }
+}
+
+.sidebar .mobile-nav-label { display: none; }
+
+@media (max-width: 767px) {
+  :root { --mobile-nav-height: 68px; }
+  main { padding-inline: max(10px, env(safe-area-inset-left)) max(10px, env(safe-area-inset-right)); }
+  main:has(#app:not([hidden])) { padding-bottom: calc(var(--mobile-nav-height) + env(safe-area-inset-bottom) + 14px); }
+  .topbar { padding-top: calc(8px + env(safe-area-inset-top)); }
+  .topbar h1 { position: static; width: auto; height: auto; overflow: visible; clip-path: none; font-size: 1.12rem; }
+  .topbar #lock { min-width: 44px; min-height: 44px; }
+  .topbar .brand-logo { width: 70px; margin-right: 0; }
+  .topbar :is(#menuToggle, #newBtn):not([hidden]) { display: none; }
+  :is(input, select) { font-size: 16px; }
+  .narrow { margin: 22px auto; }
+  #app:not([hidden]), #app.sidebar-collapsed { grid-template-columns: minmax(0, 1fr); }
+  .sidebar, #app.sidebar-collapsed .sidebar {
+    position: fixed;
+    z-index: 3;
+    inset: auto 0 0;
+    grid-template-columns: repeat(5, minmax(0, 1fr));
+    gap: 2px;
+    min-height: calc(var(--mobile-nav-height) + env(safe-area-inset-bottom));
+    align-items: stretch;
+    padding: 4px max(4px, env(safe-area-inset-right)) calc(4px + env(safe-area-inset-bottom)) max(4px, env(safe-area-inset-left));
+    border-width: 1px 0 0;
+    border-radius: 0;
+    box-shadow: 0 -4px 18px rgb(39 17 28 / .07);
+  }
+  .sidebar > button, #app.sidebar-collapsed .sidebar > button {
+    flex-direction: column;
+    justify-content: center;
+    min-width: 0;
+    gap: 4px;
+    padding: 4px 2px;
+    font-size: .69rem;
+    text-align: center;
+    white-space: nowrap;
+  }
+  .sidebar > button > svg { width: 20px; height: 20px; flex-basis: 20px; }
+  .sidebar > button .desktop-nav-label, .sidebar > button .settings-chevron { display: none; }
+  .sidebar > button .mobile-nav-label, #app.sidebar-collapsed .sidebar > button .mobile-nav-label,
+  #app.sidebar-collapsed .settings-items button span { display: block; }
+  .sidebar .sidebar-action { margin-left: 0; }
+  .sidebar > [aria-current="page"], .sidebar > [aria-current="page"]:hover,
+  #mainMenu:has(.settings-items [aria-current="page"]) #settingsToggle {
+    background: var(--brand-soft);
+    color: var(--brand-strong);
+  }
+  .settings-items:not([hidden]), #app.sidebar-collapsed .settings-items:not([hidden]) {
+    position: absolute;
+    inset: auto max(8px, env(safe-area-inset-right)) calc(100% + 8px) max(8px, env(safe-area-inset-left));
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-content: start;
+    gap: 4px;
+    max-height: min(60dvh, 24rem);
+    overflow-y: auto;
+    padding: 8px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--surface);
+    box-shadow: 0 8px 24px rgb(39 17 28 / .16);
+  }
+  .settings-items button, #app.sidebar-collapsed .settings-items button {
+    justify-content: flex-start;
+    min-height: 44px;
+    font-size: .82rem;
+  }
+  .app-view.card { padding: 14px; }
+  .summary span { font-size: .75rem; }
+  .summary strong { font-size: 1rem; overflow-wrap: anywhere; }
+  .filters label { font-size: .8rem; }
+  .reservation-insights h2 { font-size: .95rem; }
+  .mobile-table { display: block; width: 100%; min-width: 0; font-size: .86rem; }
+  .mobile-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .mobile-table tbody { display: block; }
+  .mobile-table tbody tr {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    gap: 7px 10px;
+    padding: 10px;
+  }
+  .mobile-table tbody tr + tr { border-top: 1px solid var(--border); }
+  .mobile-table tbody :is(th, td).amount, .mobile-table tbody :is(th, td) {
+    padding: 0;
+    min-width: 0;
+    width: auto;
+    border: 0;
+    text-align: left;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .mobile-table td[data-label]::before {
+    display: block;
+    color: var(--text-muted);
+    font-size: .72rem;
+    content: attr(data-label);
+  }
+  .mobile-table :is(.empty, .garment-controls, .reservation-reference, .pending-amount),
+  .mobile-table:not(.reservations-table) tbody th { grid-column: 1 / -1; }
+  .mobile-table tbody td.empty { padding: 8px; text-align: center; }
+  .reservations-table .reservation-actions { justify-self: end; }
+  .reservations-table .quick-actions { justify-content: flex-end; }
+  .reservations-table .quick-actions button { min-height: 44px; }
+  .reservations-table .quick-actions [data-action="details"] { min-width: 44px; }
+  .reservations-table .row-actions summary { padding: 5px 0; text-align: right; }
+  .reservations-table .row-actions :is(button, .social-link) { min-height: 38px; }
+  .reservations-table .reservation-reference { font-weight: 650; }
+  .reservations-table .tag { white-space: normal; }
+  .reservations-table .pending-amount {
+    padding: 6px 8px;
+    border-radius: 7px;
+    background: var(--brand-soft);
+    font-size: .96rem;
+  }
+  dialog:not(#editor), #editor { inset: auto 0 0; width: 100%; max-width: none; max-height: 100dvh; margin: 0; border-radius: 16px 16px 0 0; }
+  dialog { padding-bottom: max(15px, env(safe-area-inset-bottom)); }
+  dialog .actions { padding-bottom: env(safe-area-inset-bottom); }
+  .garment-actions button { min-height: 40px; }
+}
+@media (max-width: 480px) {
+  .contact-row { align-items: flex-start; flex-direction: column; gap: 6px; }
+  .contact-row :is(button, .social-link) { min-height: 40px; }
 }

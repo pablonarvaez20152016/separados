@@ -76,12 +76,20 @@ const notificationDate = new Intl.DateTimeFormat('es-CO', {
   dateStyle: 'short', timeStyle: 'short', timeZone: 'America/Bogota',
 });
 
+function tableCell(label, value, className = '') {
+  return '<td role="cell" data-label="' + label + '" class="' + className + '">' + value + '</td>';
+}
+
+function emptyTableRow(columns, message) {
+  return '<tr role="row"><td role="cell" class="empty" colspan="' + columns + '">' + message + '</td></tr>';
+}
+
 function renderActivity() {
   $('activityList').innerHTML = [...activity].reverse().map(entry =>
-    '<tr><td>' + escapeHTML(notificationDate.format(new Date(entry.date))) +
-    '</td><td>' + escapeHTML(entry.seller) + '</td><td>' + escapeHTML(entry.action) +
-    '</td><td>' + escapeHTML(entry.detail || '—') + '</td></tr>'
-  ).join('') || '<tr><td class="empty" colspan="4">Aún no hay actividad registrada.</td></tr>';
+    '<tr role="row">' + tableCell('Fecha', escapeHTML(notificationDate.format(new Date(entry.date)))) +
+    tableCell('Vendedor/a', escapeHTML(entry.seller)) + tableCell('Acción', escapeHTML(entry.action)) +
+    tableCell('Detalle', escapeHTML(entry.detail || '—')) + '</tr>'
+  ).join('') || emptyTableRow(4, 'Aún no hay actividad registrada.');
 }
 
 function reservationLabel(record) {
@@ -90,11 +98,12 @@ function reservationLabel(record) {
 
 function renderNotifications() {
   $('notificationsList').innerHTML = [...notifications].reverse().map(entry =>
-    '<tr><th scope="row">' + escapeHTML(entry.client) + '</th><td>' + escapeHTML(entry.phone) +
-    '</td><td>' + escapeHTML(entry.description) + '</td><td>' + escapeHTML(entry.due) +
-    '</td><td>' + escapeHTML(entry.channel) + '</td><td>' + escapeHTML(entry.seller || '—') + '</td><td>' +
-    escapeHTML(notificationDate.format(new Date(entry.sentAt))) + '</td></tr>'
-  ).join('') || '<tr><td class="empty" colspan="7">Aún no has registrado envíos.</td></tr>';
+    '<tr role="row"><th role="rowheader" scope="row">' + escapeHTML(entry.client) + '</th>' +
+    tableCell('Teléfono', escapeHTML(entry.phone)) + tableCell('Referencia', escapeHTML(entry.description)) +
+    tableCell('Vencimiento', escapeHTML(entry.due)) + tableCell('Canal', escapeHTML(entry.channel)) +
+    tableCell('Enviado por', escapeHTML(entry.seller || '—')) +
+    tableCell('Enviado', escapeHTML(notificationDate.format(new Date(entry.sentAt)))) + '</tr>'
+  ).join('') || emptyTableRow(7, 'Aún no has registrado envíos.');
 }
 
 let pendingReminder = null;
@@ -181,9 +190,9 @@ function render() {
   )).sort((a, b) => a.due.localeCompare(b.due));
   const history = data.filter(isHistorical)
     .sort((a, b) => historicalDate(b).localeCompare(historicalDate(a)));
-  $('list').innerHTML = reservationRows(rows) || '<tr><td class="empty" colspan="8">No hay separados que coincidan.</td></tr>';
+  $('list').innerHTML = reservationRows(rows) || emptyTableRow(8, 'No hay separados que coincidan.');
   $('reservationHistory').innerHTML = reservationRows(history, true) ||
-    '<tr><td class="empty" colspan="8">Aún no hay separados en Histórico.</td></tr>';
+    emptyTableRow(8, 'Aún no hay separados en Histórico.');
 }
 
 function reservationRows(records, historical = false) {
@@ -202,20 +211,19 @@ function reservationRows(records, historical = false) {
     const actions = historical ? action('purge', 'Eliminar definitivamente') : [
       action('reminder', remaining(record.due) < 0 ? 'Notificar vencimiento' : 'Enviar recordatorio'),
       action('extend', 'Extender por excepción'),
-      action('social', 'Invitar a redes'),
+      socialInvitationLink(record.client, record.phone),
       action('edit', 'Editar'),
       action('delete', 'Eliminar'),
     ].join('');
-    return '<tr><th scope="row">' + escapeHTML(record.client) + '<small>' +
-      escapeHTML(record.phone) + '</small></th><td><div class="quick-actions">' + pay + details + '</div>' +
+    return '<tr role="row"><th role="rowheader" scope="row">' + escapeHTML(record.client) + '<small>' +
+      escapeHTML(record.phone) + '</small></th><td role="cell" class="reservation-actions"><div class="quick-actions">' + pay + details + '</div>' +
       '<details class="row-actions"><summary>Más</summary><div class="buttons">' +
-      actions + '</div></details></td><td>' + escapeHTML(record.description) +
+      actions + '</div></details></td><td role="cell" class="reservation-reference">' + escapeHTML(record.description) +
       (record.brand ? '<small>' + escapeHTML(record.brand) + '</small>' : '') +
-      '</td><td class="date">' + escapeHTML(record.createdDate || '—') + '</td><td class="date">' +
-      escapeHTML(record.due) + '<small class="tag ' + cls + '">' + label +
-      '</small></td><td class="amount">' + money(record.total) + '</td><td class="amount">' +
-      money(record.total - pending) + '</td><td class="amount pending-amount">' + money(pending) +
-      '</td></tr>';
+      '</td>' + tableCell('Inicio', escapeHTML(record.createdDate || '—'), 'date') +
+      tableCell('Vencimiento', escapeHTML(record.due) + '<small class="tag ' + cls + '">' + label + '</small>', 'date') +
+      tableCell('Total', money(record.total), 'amount') + tableCell('Abonado', money(record.total - pending), 'amount') +
+      tableCell('Saldo', money(pending), 'amount pending-amount') + '</tr>';
   }).join('');
 }
 
@@ -256,6 +264,7 @@ function renderInsights(active) {
 }
 
 const viewButtons = document.querySelectorAll('[data-view]');
+const mobileNavigation = window.matchMedia('(max-width: 767px)');
 const menuToggle = $('menuToggle');
 menuToggle.onclick = () => {
   const collapsed = $('app').classList.toggle('sidebar-collapsed');
@@ -269,12 +278,21 @@ function setSettingsOpen(open) {
   settingsToggle.setAttribute('aria-expanded', String(open));
 }
 settingsToggle.onclick = () => setSettingsOpen($('settingsItems').hidden);
+document.addEventListener('click', event => {
+  if (mobileNavigation.matches && !$('mainMenu').contains(event.target)) setSettingsOpen(false);
+});
+document.addEventListener('keydown', event => {
+  if (event.key !== 'Escape' || !mobileNavigation.matches || $('settingsItems').hidden || document.querySelector('dialog[open]')) return;
+  setSettingsOpen(false);
+  settingsToggle.focus();
+});
 $('sidebarCreate').onclick = () => {
   showView('reservationsView');
   $('newBtn').click();
 };
 
 function showView(id) {
+  if (mobileNavigation.matches) setSettingsOpen(false);
   $('newBtn').hidden = id !== 'reservationsView';
   if (id === 'contactsView') {
     $('contactSearch').value = '';
@@ -314,17 +332,13 @@ function whatsappLink(phone, message) {
   return 'https://wa.me/' + phone.replace(/^\+/, '') + '?text=' + encodeURIComponent(message);
 }
 
-function openSocialInvitation(name, phone) {
+function socialInvitationLink(name, phone) {
   const message = 'Hola ' + name + ', te invitamos a seguir a Koquetas Boutique en nuestras redes: ' +
     'TikTok https://www.tiktok.com/@koquetas_boutique4 e Instagram https://www.instagram.com/koquetas_boutique_/ ¡Te esperamos!';
   const link = whatsappLink(phoneKey(phone), message);
-  if (!link) {
-    alert('Revisa el teléfono de WhatsApp e incluye el indicativo del país.');
-    return;
-  }
-  if (confirm('¿Abrir WhatsApp para ' + phone + '?\n\n' + message)) {
-    window.open(link, '_blank', 'noopener,noreferrer');
-  }
+  if (!link) return '<span class="field-help">Revisa el indicativo de WhatsApp</span>';
+  return '<a class="secondary social-link" href="' + escapeHTML(link) +
+    '" target="_blank" rel="noopener noreferrer">Invitar a redes</a>';
 }
 
 function contactKey(name, phone) {
@@ -649,15 +663,14 @@ function loadGarmentDraft(item = null) {
 
 function renderGarments() {
   $('garmentList').innerHTML = garments.map((item, index) =>
-    '<tr><th scope="row">' + escapeHTML(item.description) + '</th><td>' +
-    escapeHTML(item.brand || '—') + '</td><td>' + escapeHTML(item.color || defaultGarmentColor) +
-    '</td><td class="amount">' + item.quantity +
-    '</td><td class="amount">' + money(item.unitPrice) + '</td><td class="amount">' +
-    money(garmentValue(item)) + '</td><td><div class="garment-actions">' +
+    '<tr role="row"><th role="rowheader" scope="row">' + escapeHTML(item.description) + '</th>' +
+    tableCell('Marca', escapeHTML(item.brand || '—')) + tableCell('Color', escapeHTML(item.color || defaultGarmentColor)) +
+    tableCell('Cantidad', item.quantity, 'amount') + tableCell('Valor unitario', money(item.unitPrice), 'amount') +
+    tableCell('Subtotal', money(garmentValue(item)), 'amount') + '<td role="cell" class="garment-controls"><div class="garment-actions">' +
     '<button type="button" class="secondary" data-edit-garment="' + index + '">Editar</button>' +
     '<button type="button" class="secondary" data-remove-garment="' + index + '">Quitar</button>' +
     '</div></td></tr>'
-  ).join('') || '<tr><td colspan="7" class="empty">Agrega una prenda para comenzar.</td></tr>';
+  ).join('') || emptyTableRow(7, 'Agrega una prenda para comenzar.');
   $('total').value = money(garmentTotal());
 }
 
@@ -841,10 +854,11 @@ function openReservationDetail(record) {
   const metric = (label, amount, cls = '') =>
     '<div class="detail-metric ' + cls + '"><span>' + label + '</span><strong>' + money(amount) + '</strong></div>';
   const itemRows = garments.map(item =>
-    '<tr><th scope="row">' + escapeHTML(item.description) + '<small>' +
+    '<tr role="row"><th role="rowheader" scope="row">' + escapeHTML(item.description) + '<small>' +
     escapeHTML([item.brand, item.color].filter(Boolean).join(' · ')) +
-    '</small></th><td class="amount">' + item.quantity + '</td><td class="amount">' +
-    money(item.unitPrice) + '</td><td class="amount">' + money(garmentValue(item)) + '</td></tr>'
+    '</small></th>' + tableCell('Cantidad', item.quantity, 'amount') +
+    tableCell('Valor unitario', money(item.unitPrice), 'amount') +
+    tableCell('Subtotal', money(garmentValue(item)), 'amount') + '</tr>'
   ).join('');
   const paymentItems = payments.map(payment =>
     '<li><div><strong>' + money(payment.amount) + '</strong><time>' +
@@ -862,9 +876,9 @@ function openReservationDetail(record) {
     metric('Total abonado (' + payments.length + ')', record.total - pending) +
     metric('Saldo pendiente', pending, 'detail-pending') + '</div>' +
     '<div class="detail-grid"><section><h3>Prendas separadas</h3>' +
-    '<div class="table-scroll" tabindex="0" role="region" aria-label="Prendas separadas"><table class="detail-table">' +
-    '<thead><tr><th scope="col">Prenda</th><th scope="col" class="amount">Cantidad</th>' +
-    '<th scope="col" class="amount">Valor unitario</th><th scope="col" class="amount">Subtotal</th></tr></thead><tbody>' +
+    '<div class="table-scroll" tabindex="0" role="region" aria-label="Prendas separadas"><table class="detail-table mobile-table" role="table">' +
+    '<thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Prenda</th><th role="columnheader" scope="col" class="amount">Cantidad</th>' +
+    '<th role="columnheader" scope="col" class="amount">Valor unitario</th><th role="columnheader" scope="col" class="amount">Subtotal</th></tr></thead><tbody role="rowgroup">' +
     itemRows + '</tbody></table></div></section><div><section><h3>Abonos registrados</h3>' +
     (paymentItems ? '<ul class="detail-history">' + paymentItems + '</ul>' :
       '<p class="detail-empty">Aún no hay abonos registrados.</p>') +
@@ -896,7 +910,7 @@ async function removeReservation(record, permanent) {
   render();
 }
 
-async function handleReservationAction(e){const b=e.target.closest('button[data-action]');if(!b)return;const r=data.find(x=>x.id===b.dataset.id);if(!r)return;const action=b.dataset.action;if(action!=='details' && isHistorical(r)!==(action==='purge'))return;switch(action){case 'pay':paymentId=r.id;$('paymentForm').reset();$('paymentInfo').textContent=`${r.client} · Saldo: ${money(balance(r))}`;$('paymentError').textContent='';$('paymentDialog').showModal();break;case 'extend':extensionId=r.id;$('extensionDate').value=addDays(r.due,15);$('extensionDate').min=addDays(r.due,1);$('extensionReason').value='';$('extensionInfo').textContent=`${r.client} · Vencimiento actual: ${r.due}. Se sugieren 15 días más.`;$('extensionError').textContent='';$('extensionDialog').showModal();break;case 'details':openReservationDetail(r);break;case 'reminder':openReminder(r);break;case 'social':openSocialInvitation(r.client,r.phone);break;case 'edit':openEditor(r);break;case 'delete':await removeReservation(r,false);break;case 'purge':await removeReservation(r,true);break;} }
+async function handleReservationAction(e){const b=e.target.closest('button[data-action]');if(!b)return;const r=data.find(x=>x.id===b.dataset.id);if(!r)return;const action=b.dataset.action;if(action!=='details' && isHistorical(r)!==(action==='purge'))return;switch(action){case 'pay':paymentId=r.id;$('paymentForm').reset();$('paymentInfo').textContent=`${r.client} · Saldo: ${money(balance(r))}`;$('paymentError').textContent='';$('paymentDialog').showModal();break;case 'extend':extensionId=r.id;$('extensionDate').value=addDays(r.due,15);$('extensionDate').min=addDays(r.due,1);$('extensionReason').value='';$('extensionInfo').textContent=`${r.client} · Vencimiento actual: ${r.due}. Se sugieren 15 días más.`;$('extensionError').textContent='';$('extensionDialog').showModal();break;case 'details':openReservationDetail(r);break;case 'reminder':openReminder(r);break;case 'edit':openEditor(r);break;case 'delete':await removeReservation(r,false);break;case 'purge':await removeReservation(r,true);break;} }
 $('list').onclick = handleReservationAction;
 $('reservationHistory').onclick = handleReservationAction;
 $('extensionForm').onsubmit = async event => {
@@ -962,10 +976,10 @@ $('import').onchange=async e=>{const file=e.target.files[0];if(!file)return;try{
 
 function parseContactsCsv(text){const rows=[];let row=[],field='',quoted=false;text=text.replace(/^\uFEFF/,'');for(let i=0;i<text.length;i++){const c=text[i];if(quoted){if(c==='"'&&text[i+1]==='"'){field+='"';i++;}else if(c==='"')quoted=false;else field+=c;}else if(c==='"')quoted=true;else if(c===','){row.push(field);field='';}else if(c==='\n'||c==='\r'){if(c==='\r'&&text[i+1]==='\n')i++;row.push(field);rows.push(row);row=[];field='';}else field+=c;}if(quoted)throw Error('El CSV tiene comillas sin cerrar.');if(field||row.length){row.push(field);rows.push(row);}if(rows.length<2)throw Error('El archivo no contiene contactos.');const headers=rows.shift().map(x=>x.trim().toLowerCase());const find=(r,names)=>{for(const name of names){const i=headers.indexOf(name);if(i>=0&&r[i]?.trim())return r[i].trim();}return '';};const cols=headers.map((h,i)=>/^(phone|teléfono|telefono)\s*\d*\s*-\s*(value|valor)$/.test(h)||/^(phone|teléfono|telefono)\s*\d*$/.test(h)?i:-1).filter(i=>i>=0);if(!cols.length)throw Error('No se encontraron teléfonos. Exporta en formato CSV de Google.');return rows.map(r=>({name:find(r,['name','nombre'])||[find(r,['first name','given name','nombre de pila']),find(r,['last name','family name','apellidos'])].filter(Boolean).join(' '),phone:cols.map(i=>(r[i]||'').trim()).find(Boolean)||''})).filter(c=>c.name&&c.phone);}
 const contactDisplayName = contact => contact.isClient ? 'Clienta ' + contact.name : contact.name;
-function renderContacts(){const q=$('contactSearch').value.trim().toLocaleLowerCase();const visible=contacts.map((c,i)=>({c,i})).filter(({c})=>`${contactDisplayName(c)} ${c.phone}`.toLocaleLowerCase().includes(q));$('contactsList').innerHTML=visible.length?visible.map(({c,i})=>`<div class="contact-row"><span><b>${escapeHTML(contactDisplayName(c))}</b> · ${escapeHTML(c.phone)} <span class="tag ${c.socialSentAt?"social-sent":"social-pending"}">${c.socialSentAt?"Mensaje de redes marcado como enviado":"Envío sin confirmar"}</span></span><span class="buttons"><button class="secondary" data-contact="${i}" type="button">Invitar a redes</button><button class="secondary" data-social-status="${i}" type="button">${c.socialSentAt?"Desmarcar enviado":"Marcar como enviado"}</button></span></div>`).join(''):'<p>No hay contactos que mostrar.</p>';$('contactsStatus').textContent=`${contacts.length} contacto(s) guardados.`;}
+function renderContacts(){const q=$('contactSearch').value.trim().toLocaleLowerCase();const visible=contacts.map((c,i)=>({c,i})).filter(({c})=>`${contactDisplayName(c)} ${c.phone}`.toLocaleLowerCase().includes(q));$('contactsList').innerHTML=visible.length?visible.map(({c,i})=>`<div class="contact-row"><span><b>${escapeHTML(contactDisplayName(c))}</b> · ${escapeHTML(c.phone)} <span class="tag ${c.socialSentAt?"social-sent":"social-pending"}">${c.socialSentAt?"Mensaje de redes marcado como enviado":"Envío sin confirmar"}</span></span><span class="buttons">${socialInvitationLink(c.name,c.phone)}<button class="secondary" data-social-status="${i}" type="button">${c.socialSentAt?"Desmarcar enviado":"Marcar como enviado"}</button></span></div>`).join(''):'<p>No hay contactos que mostrar.</p>';$('contactsStatus').textContent=`${contacts.length} contacto(s) guardados.`;}
 $('contactSearch').oninput=renderContacts;
 $('contactsImport').onchange=async e=>{const file=e.target.files[0];if(!file)return;try{if(file.size>5000000)throw Error('El archivo supera 5 MB.');const imported=parseContactsCsv(await file.text());const known=new Set(contacts.map(c=>c.name.toLocaleLowerCase()+'|'+(phoneKey(c.phone)||c.phone)));let count=0;for(const c of imported){const id=c.name.toLocaleLowerCase()+'|'+(phoneKey(c.phone)||c.phone);if(!known.has(id)){contacts.push({...c,createdBy:seller});known.add(id);count++;}}await save('Contactos importados',String(count));renderContacts();$('contactsStatus').textContent=`Se importaron ${count} contacto(s). Total: ${contacts.length}.`;}catch(err){$('contactsStatus').textContent=err.message;}finally{e.target.value='';}};
-$('contactsList').onclick=async e=>{const statusButton=e.target.closest('[data-social-status]');if(statusButton){const c=contacts[Number(statusButton.dataset.socialStatus)];if(!c)return;if(c.socialSentAt){if(!confirm('¿Quitar la marca de mensaje enviado?'))return;delete c.socialSentAt;delete c.socialSentBy;}else{if(!confirm('¿Confirmas que ya enviaste el mensaje de redes a '+c.name+'?'))return;c.socialSentAt=new Date().toISOString();c.socialSentBy=seller;}await save(c.socialSentAt?'Invitación a redes confirmada':'Marca de invitación retirada',c.name);renderContacts();return;}const button=e.target.closest('[data-contact]');if(!button)return;const c=contacts[Number(button.dataset.contact)];if(!c)return;openSocialInvitation(c.name,c.phone);};
+$('contactsList').onclick=async e=>{const statusButton=e.target.closest('[data-social-status]');if(statusButton){const c=contacts[Number(statusButton.dataset.socialStatus)];if(!c)return;if(c.socialSentAt){if(!confirm('¿Quitar la marca de mensaje enviado?'))return;delete c.socialSentAt;delete c.socialSentBy;}else{if(!confirm('¿Confirmas que ya enviaste el mensaje de redes a '+c.name+'?'))return;c.socialSentAt=new Date().toISOString();c.socialSentBy=seller;}await save(c.socialSentAt?'Invitación a redes confirmada':'Marca de invitación retirada',c.name);renderContacts();}};
 
 document.querySelectorAll('[data-password]').forEach(button=>button.addEventListener('click',()=>{const input=$(button.dataset.password),show=input.type==='password';input.type=show?'text':'password';button.setAttribute('aria-pressed',String(show));button.setAttribute('aria-label',(show?'Ocultar':'Mostrar')+' '+(button.dataset.passwordLabel||(input.id==='passwordConfirm'?'contraseña de confirmación':'contraseña')));}));
 
