@@ -98,16 +98,9 @@ function renderNotifications() {
 }
 
 let pendingReminder = null;
-const confirmReminder = $('confirmReminder');
 
 function openReminder(record) {
   const phone = phoneKey(record.phone);
-  if (!/^\+?\d{7,15}$/.test(phone)) {
-    alert('Revisa el teléfono e incluye el indicativo del país.');
-    return;
-  }
-  const rawPhone = phone.replace(/^\+/, '');
-  const international = phone.startsWith('+') || /^57\d{10}$/.test(phone);
   const daysUntilDue = remaining(record.due);
   const expired = daysUntilDue < 0;
   const dueText = expired ? 'venció el ' + record.due :
@@ -118,40 +111,32 @@ function openReminder(record) {
   const message = 'Hola ' + record.client + ', somos Koquetas Boutique. Tu separado de ' +
     record.description + ' ' + dueText + '. Tu saldo pendiente es ' +
     money(balance(record)) + '. ' + callToAction;
-  const body = encodeURIComponent(message);
+  const link = whatsappLink(phone, message);
+  if (!link) {
+    alert('Revisa el teléfono de WhatsApp e incluye el indicativo del país.');
+    return;
+  }
 
-  pendingReminder = {record, expired};
+  pendingReminder = record;
   $('reminderTitle').textContent = expired ? 'Notificar separado vencido' : 'Enviar recordatorio';
   $('reminderTo').textContent = record.client + ' · ' + phone;
   $('reminderMessage').textContent = message;
-  $('reminderSms').href = 'sms:' + phone + '?body=' + body;
-  $('reminderWhatsApp').hidden = !international;
-  if (international) $('reminderWhatsApp').href = 'https://wa.me/' + rawPhone + '?text=' + body;
-  else $('reminderWhatsApp').removeAttribute('href');
-  $('reminderStatus').textContent = international ? '' : 'Para WhatsApp, edita el teléfono e incluye el indicativo.';
-  confirmReminder.hidden = true;
-  confirmReminder.disabled = true;
+  $('reminderWhatsApp').href = link;
+  $('reminderStatus').textContent = '';
   $('reminderDialog').showModal();
 }
-
-$('reminderSms').addEventListener('click', () => {
-  if (!pendingReminder?.expired) return;
-  $('reminderStatus').textContent = 'Cuando envíes el SMS, registra el envío aquí.';
-  confirmReminder.hidden = false;
-  confirmReminder.disabled = false;
-});
 
 const whatsappConfirmation = $('whatsappConfirmation');
 const confirmWhatsApp = $('confirmWhatsApp');
 $('reminderWhatsApp').addEventListener('click', () => {
   if (!pendingReminder) return;
-  $('whatsappConfirmationClient').textContent = pendingReminder.record.client;
+  $('whatsappConfirmationClient').textContent = pendingReminder.client;
   $('whatsappConfirmationError').textContent = '';
   whatsappConfirmation.showModal();
 });
 
 async function saveReminder(channel) {
-  const {record} = pendingReminder;
+  const record = pendingReminder;
   const entry = {
     client: record.client, phone: record.phone, description: record.description,
     due: record.due, channel, seller, sentAt: new Date().toISOString(),
@@ -177,18 +162,6 @@ confirmWhatsApp.onclick = async () => {
     $('whatsappConfirmationError').textContent = 'No se pudo guardar el envío. Inténtalo de nuevo.';
   } finally {
     confirmWhatsApp.disabled = false;
-  }
-};
-
-confirmReminder.onclick = async () => {
-  if (!pendingReminder?.expired || confirmReminder.disabled) return;
-  confirmReminder.disabled = true;
-  try {
-    await saveReminder('SMS');
-    confirmReminder.hidden = true;
-  } catch {
-    $('reminderStatus').textContent = 'No se pudo guardar el envío. Inténtalo de nuevo.';
-    confirmReminder.disabled = false;
   }
 };
 
@@ -336,6 +309,24 @@ function phoneKey(value) {
   return phone.startsWith('00') ? '+' + phone.slice(2) : phone;
 }
 
+function whatsappLink(phone, message) {
+  if (!/^\+[1-9]\d{6,14}$/.test(phone) && !/^57\d{10}$/.test(phone)) return '';
+  return 'https://wa.me/' + phone.replace(/^\+/, '') + '?text=' + encodeURIComponent(message);
+}
+
+function openSocialInvitation(name, phone) {
+  const message = 'Hola ' + name + ', te invitamos a seguir a Koquetas Boutique en nuestras redes: ' +
+    'TikTok https://www.tiktok.com/@koquetas_boutique4 e Instagram https://www.instagram.com/koquetas_boutique_/ ¡Te esperamos!';
+  const link = whatsappLink(phoneKey(phone), message);
+  if (!link) {
+    alert('Revisa el teléfono de WhatsApp e incluye el indicativo del país.');
+    return;
+  }
+  if (confirm('¿Abrir WhatsApp para ' + phone + '?\n\n' + message)) {
+    window.open(link, '_blank', 'noopener,noreferrer');
+  }
+}
+
 function contactKey(name, phone) {
   const normalizedName = name.trim().replace(/\s+/g, ' ').normalize('NFC').toLocaleLowerCase('es-CO');
   return JSON.stringify([normalizedName, phoneKey(phone) || phone.trim()]);
@@ -425,9 +416,189 @@ $('contactsExport').onclick = async () => {
   downloadFile('\uFEFF' + ['Name,Phone 1 - Value', ...rows].join('\r\n'), 'text/csv;charset=utf-8', 'separados-contactos.csv');
 };
 
-function locked(){setSettingsOpen(false);showView('reservationsView');document.querySelectorAll('[data-password]').forEach(button=>{const input=$(button.dataset.password);input.type='password';button.setAttribute('aria-pressed','false');button.setAttribute('aria-label',input.id==='passwordConfirm'?'Mostrar contraseña de confirmación':'Mostrar contraseña');});key=null;salt=null;recoveryKey=null;data=[];contacts=[];notifications=[];activity=[];seller='';$('sellerName').value='';$('activityList').textContent='';$('app').hidden=true;$('auth').hidden=false;$('lock').hidden=true;$('password').value='';$('passwordConfirm').value=''; const exists=!!localStorage.getItem(storageKey);$('authTitle').textContent=exists?'Abrir tu información':'Crea tu contraseña';$('authHelp').textContent=exists?'Ingresa la contraseña de este dispositivo.':'Usa al menos 12 caracteres. Si la olvidas, no podrás recuperar los datos.';$('confirmLabel').hidden=exists;$('passwordConfirm').required=!exists;}
-$('authForm').onsubmit=async e=>{e.preventDefault();$('authError').textContent='';try{const name=$('sellerName').value.trim();if(!name)throw Error('Escribe el nombre del vendedor o vendedora.');if(!window.isSecureContext||!crypto.subtle)throw Error('Abre la aplicación en HTTPS o localhost.');const pass=$('password').value, raw=localStorage.getItem(storageKey);if(raw){const v=await openVault(raw,pass);data=v.result;contacts=v.contacts;notifications=v.notifications;activity=v.activity;key=v.k;salt=v.s;recoveryKey=v.recoveryKey;contacts=contactsWithReservations(v.contacts,v.result);if(contacts!==v.contacts)await save();}else{if(pass!==$('passwordConfirm').value)throw Error('Las contraseñas no coinciden.');salt=crypto.getRandomValues(new Uint8Array(16));key=await derive(pass,salt);data=[];contacts=[];notifications=[];activity=[];await save();}seller=name;$('password').value='';$('passwordConfirm').value='';$('auth').hidden=true;$('app').hidden=false;$('lock').hidden=false;render();renderContacts();}catch(err){$('authError').textContent=err.name==='OperationError'?'Contraseña incorrecta o copia dañada.':err.message;}};
-$('lock').onclick=async()=>{const raw=localStorage.getItem(storageKey);if(!raw){locked();return;}try{if(window.showSaveFilePicker){const handle=await window.showSaveFilePicker({suggestedName:'separados-copia-cifrada.json',types:[{description:'Copia cifrada',accept:{'application/json':['.json']}}]});const writer=await handle.createWritable();await writer.write(raw);await writer.close();}else{const url=URL.createObjectURL(new Blob([raw],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='separados-copia-cifrada.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);alert('Se inició la descarga. Comprueba que la copia se guardó; el navegador puede añadir un número al nombre.');}locked();}catch(err){if(err.name!=='AbortError')alert('No se pudo guardar la copia. La aplicación permanece abierta: '+err.message);}}; $('search').oninput=render; $('days').onchange=render;
+function updateAuthMode() {
+  const file = $('loginBackup').files[0];
+  const creating = !file && !localStorage.getItem(storageKey);
+  $('authTitle').textContent = creating ? 'Crea tu contraseña' : 'Abrir tu información';
+  $('authHelp').textContent = file ? 'Usa la contraseña con la que guardaste la copia.' :
+    creating ? 'Usa al menos 12 caracteres y un correo donde puedas guardar tu código.' : 'Ingresa la contraseña de este dispositivo.';
+  $('confirmLabel').hidden = !creating;
+  for (const id of ['passwordConfirm', 'recoveryEmail']) {
+    $(id).required = creating;
+    $(id).disabled = !creating;
+  }
+  $('authSubmit').textContent = file ? 'Importar y abrir' : 'Continuar';
+  $('clearLoginBackup').hidden = !file;
+  $('loginBackupStatus').hidden = !file;
+  $('loginBackupStatus').textContent = file ? file.name : '';
+}
+
+$('loginBackup').onchange = () => {
+  $('authError').textContent = '';
+  updateAuthMode();
+};
+$('clearLoginBackup').onclick = () => {
+  $('loginBackup').value = '';
+  updateAuthMode();
+};
+
+function locked() {
+  setSettingsOpen(false);
+  showView('reservationsView');
+  $('authForm').reset();
+  $('authForm').querySelectorAll('[data-password][aria-pressed="true"]').forEach(button => button.click());
+  key = null;
+  salt = null;
+  recoveryKey = null;
+  data = [];
+  contacts = [];
+  notifications = [];
+  activity = [];
+  seller = '';
+  $('activityList').textContent = '';
+  $('loginBackup').value = '';
+  $('authError').textContent = '';
+  $('app').hidden = true;
+  $('auth').hidden = false;
+  $('lock').hidden = true;
+  updateAuthMode();
+}
+
+function generateRecoveryCode() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(32)), byte => byte.toString(16).padStart(2, '0')).join('').toUpperCase();
+}
+const formatRecoveryCode = code => code.match(/.{1,8}/g).join('-');
+
+function showSignupRecovery(email, code) {
+  const formatted = formatRecoveryCode(code);
+  const recipient = encodeURIComponent(email).replace('%40', '@');
+  const subject = encodeURIComponent('Código de recuperación de Lista Separados');
+  const body = encodeURIComponent('Código de recuperación de Lista Separados:\n\n' + formatted);
+  $('signupRecoveryCode').textContent = formatted;
+  $('signupRecoveryMail').href = 'mailto:' + recipient + '?subject=' + subject + '&body=' + body;
+  $('signupRecoveryDialog').showModal();
+}
+
+$('signupRecoveryDialog').addEventListener('close', () => {
+  $('signupRecoveryCode').textContent = '';
+  $('signupRecoveryMail').removeAttribute('href');
+});
+
+function useVault(vault) {
+  data = vault.result;
+  contacts = vault.contacts;
+  notifications = vault.notifications;
+  activity = vault.activity;
+  key = vault.k;
+  salt = vault.s;
+  recoveryKey = vault.recoveryKey;
+}
+
+async function restoreBackup(vault, actor) {
+  await saveQueue;
+  const restored = {
+    ...vault,
+    contacts: contactsWithReservations(vault.contacts, vault.result),
+    activity: [...vault.activity, activityItem('Copia de seguridad importada', '', actor)],
+  };
+  const raw = await seal({
+    records: restored.result, contacts: restored.contacts, notifications: restored.notifications, activity: restored.activity,
+  }, restored.k, restored.s, restored.recoveryKey);
+  localStorage.setItem(storageKey, raw);
+  useVault(restored);
+}
+
+$('authForm').onsubmit = async event => {
+  event.preventDefault();
+  const submit = $('authSubmit');
+  const error = $('authError');
+  if (submit.disabled) return;
+  submit.disabled = true;
+  error.textContent = '';
+  try {
+    const name = $('sellerName').value.trim();
+    if (!name) throw Error('Escribe el nombre del vendedor o vendedora.');
+    if (!window.isSecureContext || !crypto.subtle) throw Error('Abre la aplicación en HTTPS o localhost.');
+    const password = $('password').value;
+    const file = $('loginBackup').files[0];
+    const local = localStorage.getItem(storageKey);
+    let signupCode, email;
+    if (file) {
+      if (file.size > 5000000) throw Error('La copia es demasiado grande.');
+      const backup = await openVault(await file.text(), password);
+      if (local && !confirm('La copia reemplazará todos los datos de este navegador. ¿Continuar?')) return;
+      await restoreBackup(backup, name);
+    } else if (local) {
+      const vault = await openVault(local, password);
+      useVault(vault);
+      contacts = contactsWithReservations(vault.contacts, data);
+      if (contacts !== vault.contacts) await save();
+    } else {
+      if (password !== $('passwordConfirm').value) throw Error('Las contraseñas no coinciden.');
+      email = $('recoveryEmail').value.trim();
+      if (!email || !$('recoveryEmail').checkValidity()) throw Error('Ingresa un correo de recuperación válido.');
+      const nextSalt = crypto.getRandomValues(new Uint8Array(16));
+      const nextKey = await derive(password, nextSalt);
+      signupCode = generateRecoveryCode();
+      const nextRecovery = await crypto.subtle.importKey(
+        'raw', Uint8Array.from(signupCode.match(/../g), hex => parseInt(hex, 16)), 'AES-GCM', true, ['encrypt', 'decrypt'],
+      );
+      const empty = {records: [], contacts: [], notifications: [], activity: []};
+      localStorage.setItem(storageKey, await seal(empty, nextKey, nextSalt, nextRecovery));
+      useVault({...empty, result: empty.records, k: nextKey, s: nextSalt, recoveryKey: nextRecovery});
+    }
+    seller = name;
+    $('authForm').reset();
+    $('loginBackup').value = '';
+    $('auth').hidden = true;
+    $('app').hidden = false;
+    $('lock').hidden = false;
+    render();
+    renderContacts();
+    if (signupCode) showSignupRecovery(email, signupCode);
+  } catch (err) {
+    error.textContent = err.name === 'OperationError' ? 'Contraseña incorrecta o copia dañada.' : err.message;
+  } finally {
+    submit.disabled = false;
+  }
+};
+
+const backupDate = new Intl.DateTimeFormat('es-CO', {
+  timeZone: 'America/Bogota', year: 'numeric', month: '2-digit', day: '2-digit',
+});
+function backupFilename(date = new Date()) {
+  const parts = Object.fromEntries(backupDate.formatToParts(date).map(({type, value}) => [type, value]));
+  return parts.year + '-' + parts.month + '-' + parts.day + '-separados-copia-cifrada.json';
+}
+$('lock').onclick = async () => {
+  const button = $('lock');
+  if (button.disabled) return;
+  if (!localStorage.getItem(storageKey)) { locked(); return; }
+  button.disabled = true;
+  try {
+    const filename = backupFilename();
+    const handle = window.showSaveFilePicker ? await window.showSaveFilePicker({
+      suggestedName: filename, types: [{description: 'Copia cifrada', accept: {'application/json': ['.json']}}],
+    }) : null;
+    await saveQueue;
+    const raw = localStorage.getItem(storageKey);
+    if (handle) {
+      const writer = await handle.createWritable();
+      await writer.write(raw);
+      await writer.close();
+    } else {
+      downloadFile(raw, 'application/json', filename);
+    }
+    locked();
+  } catch (err) {
+    if (err.name !== 'AbortError') alert('No se pudo guardar la copia. La aplicación permanece abierta: ' + err.message);
+  } finally {
+    button.disabled = false;
+  }
+};
+$('search').oninput = render;
+$('days').onchange = render;
+
 let garments = [];
 let editingGarment = null;
 const defaultGarmentColor = 'Sin definir';
@@ -725,7 +896,7 @@ async function removeReservation(record, permanent) {
   render();
 }
 
-async function handleReservationAction(e){const b=e.target.closest('button[data-action]');if(!b)return;const r=data.find(x=>x.id===b.dataset.id);if(!r)return;const action=b.dataset.action;if(action!=='details' && isHistorical(r)!==(action==='purge'))return;switch(action){case 'pay':paymentId=r.id;$('paymentForm').reset();$('paymentInfo').textContent=`${r.client} · Saldo: ${money(balance(r))}`;$('paymentError').textContent='';$('paymentDialog').showModal();break;case 'extend':extensionId=r.id;$('extensionDate').value=addDays(r.due,15);$('extensionDate').min=addDays(r.due,1);$('extensionReason').value='';$('extensionInfo').textContent=`${r.client} · Vencimiento actual: ${r.due}. Se sugieren 15 días más.`;$('extensionError').textContent='';$('extensionDialog').showModal();break;case 'details':openReservationDetail(r);break;case 'reminder':openReminder(r);break;case 'social':{const phone=r.phone.replace(/[\s()-]/g,'');if(!/^\+?\d{7,15}$/.test(phone)){alert('Revisa el teléfono; incluye el indicativo del país si es necesario.');return;}const msg=`Hola ${r.client}, te invitamos a seguir a Koquetas Boutique en nuestras redes: TikTok https://www.tiktok.com/@koquetas_boutique4 e Instagram https://www.instagram.com/koquetas_boutique_/ ¡Te esperamos!`;if(confirm(`¿Deseas preparar este SMS para ${r.phone}?\n\n${msg}\n\nSe abrirá tu aplicación de mensajes para que lo revises y envíes.`))location.href=`sms:${phone}?body=${encodeURIComponent(msg)}`;break;}case 'edit':openEditor(r);break;case 'delete':await removeReservation(r,false);break;case 'purge':await removeReservation(r,true);break;} }
+async function handleReservationAction(e){const b=e.target.closest('button[data-action]');if(!b)return;const r=data.find(x=>x.id===b.dataset.id);if(!r)return;const action=b.dataset.action;if(action!=='details' && isHistorical(r)!==(action==='purge'))return;switch(action){case 'pay':paymentId=r.id;$('paymentForm').reset();$('paymentInfo').textContent=`${r.client} · Saldo: ${money(balance(r))}`;$('paymentError').textContent='';$('paymentDialog').showModal();break;case 'extend':extensionId=r.id;$('extensionDate').value=addDays(r.due,15);$('extensionDate').min=addDays(r.due,1);$('extensionReason').value='';$('extensionInfo').textContent=`${r.client} · Vencimiento actual: ${r.due}. Se sugieren 15 días más.`;$('extensionError').textContent='';$('extensionDialog').showModal();break;case 'details':openReservationDetail(r);break;case 'reminder':openReminder(r);break;case 'social':openSocialInvitation(r.client,r.phone);break;case 'edit':openEditor(r);break;case 'delete':await removeReservation(r,false);break;case 'purge':await removeReservation(r,true);break;} }
 $('list').onclick = handleReservationAction;
 $('reservationHistory').onclick = handleReservationAction;
 $('extensionForm').onsubmit = async event => {
@@ -782,25 +953,25 @@ $('paymentForm').onsubmit = async event => {
 $('export').onclick = async () => {
   try {
     await save('Copia de seguridad exportada');
-    downloadFile(localStorage.getItem(storageKey), 'application/json', 'separados-copia-cifrada.json');
+    downloadFile(localStorage.getItem(storageKey), 'application/json', backupFilename());
   } catch {
     alert('No se pudo preparar la copia de seguridad.');
   }
 };
-$('import').onchange=async e=>{const file=e.target.files[0];if(!file)return;try{if(file.size>5000000)throw Error('La copia es demasiado grande.');const raw=await file.text(),pass=prompt('Contraseña con la que se cifró la copia:');if(pass===null)return;const v=await openVault(raw,pass);if(!confirm('La copia reemplazará todos los datos de este navegador. ¿Continuar?'))return;await saveQueue;const restoredActivity=[...v.activity,activityItem('Copia de seguridad importada')];const restoredContacts=contactsWithReservations(v.contacts,v.result);const restored=await seal({records:v.result,contacts:restoredContacts,notifications:v.notifications,activity:restoredActivity},v.k,v.s,v.recoveryKey);localStorage.setItem(storageKey,restored);data=v.result;contacts=restoredContacts;notifications=v.notifications;activity=restoredActivity;key=v.k;salt=v.s;recoveryKey=v.recoveryKey;render();renderContacts();alert('Copia importada. Se usará la contraseña de la copia.');}catch(err){alert('No se pudo importar. Verifica el archivo y su contraseña.');}finally{e.target.value='';}};
+$('import').onchange=async e=>{const file=e.target.files[0];if(!file)return;try{if(file.size>5000000)throw Error('La copia es demasiado grande.');const raw=await file.text(),pass=prompt('Contraseña con la que se cifró la copia:');if(pass===null)return;const v=await openVault(raw,pass);if(!confirm('La copia reemplazará todos los datos de este navegador. ¿Continuar?'))return;await restoreBackup(v,seller);render();renderContacts();alert('Copia importada. Se usará la contraseña de la copia.');}catch(err){alert('No se pudo importar. Verifica el archivo y su contraseña.');}finally{e.target.value='';}};
 
 function parseContactsCsv(text){const rows=[];let row=[],field='',quoted=false;text=text.replace(/^\uFEFF/,'');for(let i=0;i<text.length;i++){const c=text[i];if(quoted){if(c==='"'&&text[i+1]==='"'){field+='"';i++;}else if(c==='"')quoted=false;else field+=c;}else if(c==='"')quoted=true;else if(c===','){row.push(field);field='';}else if(c==='\n'||c==='\r'){if(c==='\r'&&text[i+1]==='\n')i++;row.push(field);rows.push(row);row=[];field='';}else field+=c;}if(quoted)throw Error('El CSV tiene comillas sin cerrar.');if(field||row.length){row.push(field);rows.push(row);}if(rows.length<2)throw Error('El archivo no contiene contactos.');const headers=rows.shift().map(x=>x.trim().toLowerCase());const find=(r,names)=>{for(const name of names){const i=headers.indexOf(name);if(i>=0&&r[i]?.trim())return r[i].trim();}return '';};const cols=headers.map((h,i)=>/^(phone|teléfono|telefono)\s*\d*\s*-\s*(value|valor)$/.test(h)||/^(phone|teléfono|telefono)\s*\d*$/.test(h)?i:-1).filter(i=>i>=0);if(!cols.length)throw Error('No se encontraron teléfonos. Exporta en formato CSV de Google.');return rows.map(r=>({name:find(r,['name','nombre'])||[find(r,['first name','given name','nombre de pila']),find(r,['last name','family name','apellidos'])].filter(Boolean).join(' '),phone:cols.map(i=>(r[i]||'').trim()).find(Boolean)||''})).filter(c=>c.name&&c.phone);}
 const contactDisplayName = contact => contact.isClient ? 'Clienta ' + contact.name : contact.name;
 function renderContacts(){const q=$('contactSearch').value.trim().toLocaleLowerCase();const visible=contacts.map((c,i)=>({c,i})).filter(({c})=>`${contactDisplayName(c)} ${c.phone}`.toLocaleLowerCase().includes(q));$('contactsList').innerHTML=visible.length?visible.map(({c,i})=>`<div class="contact-row"><span><b>${escapeHTML(contactDisplayName(c))}</b> · ${escapeHTML(c.phone)} <span class="tag ${c.socialSentAt?"social-sent":"social-pending"}">${c.socialSentAt?"Mensaje de redes marcado como enviado":"Envío sin confirmar"}</span></span><span class="buttons"><button class="secondary" data-contact="${i}" type="button">Invitar a redes</button><button class="secondary" data-social-status="${i}" type="button">${c.socialSentAt?"Desmarcar enviado":"Marcar como enviado"}</button></span></div>`).join(''):'<p>No hay contactos que mostrar.</p>';$('contactsStatus').textContent=`${contacts.length} contacto(s) guardados.`;}
 $('contactSearch').oninput=renderContacts;
 $('contactsImport').onchange=async e=>{const file=e.target.files[0];if(!file)return;try{if(file.size>5000000)throw Error('El archivo supera 5 MB.');const imported=parseContactsCsv(await file.text());const known=new Set(contacts.map(c=>c.name.toLocaleLowerCase()+'|'+(phoneKey(c.phone)||c.phone)));let count=0;for(const c of imported){const id=c.name.toLocaleLowerCase()+'|'+(phoneKey(c.phone)||c.phone);if(!known.has(id)){contacts.push({...c,createdBy:seller});known.add(id);count++;}}await save('Contactos importados',String(count));renderContacts();$('contactsStatus').textContent=`Se importaron ${count} contacto(s). Total: ${contacts.length}.`;}catch(err){$('contactsStatus').textContent=err.message;}finally{e.target.value='';}};
-$('contactsList').onclick=async e=>{const statusButton=e.target.closest('[data-social-status]');if(statusButton){const c=contacts[Number(statusButton.dataset.socialStatus)];if(!c)return;if(c.socialSentAt){if(!confirm('¿Quitar la marca de mensaje enviado?'))return;delete c.socialSentAt;delete c.socialSentBy;}else{if(!confirm('¿Confirmas que ya enviaste el mensaje de redes a '+c.name+'?'))return;c.socialSentAt=new Date().toISOString();c.socialSentBy=seller;}await save(c.socialSentAt?'Invitación a redes confirmada':'Marca de invitación retirada',c.name);renderContacts();return;}const button=e.target.closest('[data-contact]');if(!button)return;const c=contacts[Number(button.dataset.contact)];if(!c)return;const phone=c.phone.replace(/[\s()-]/g,'');if(!/^\+?\d{7,15}$/.test(phone)){alert('Revisa el teléfono del contacto en Google; usa el indicativo del país si es necesario.');return;}const msg=`Hola ${c.name}, te invitamos a seguir a Koquetas Boutique en nuestras redes: TikTok https://www.tiktok.com/@koquetas_boutique4 e Instagram https://www.instagram.com/koquetas_boutique_/ ¡Te esperamos!`;if(confirm(`¿Deseas preparar este SMS para ${c.phone}?\n\n${msg}\n\nSe abrirá tu aplicación de mensajes para que lo revises y envíes.`))location.href=`sms:${phone}?body=${encodeURIComponent(msg)}`;};
+$('contactsList').onclick=async e=>{const statusButton=e.target.closest('[data-social-status]');if(statusButton){const c=contacts[Number(statusButton.dataset.socialStatus)];if(!c)return;if(c.socialSentAt){if(!confirm('¿Quitar la marca de mensaje enviado?'))return;delete c.socialSentAt;delete c.socialSentBy;}else{if(!confirm('¿Confirmas que ya enviaste el mensaje de redes a '+c.name+'?'))return;c.socialSentAt=new Date().toISOString();c.socialSentBy=seller;}await save(c.socialSentAt?'Invitación a redes confirmada':'Marca de invitación retirada',c.name);renderContacts();return;}const button=e.target.closest('[data-contact]');if(!button)return;const c=contacts[Number(button.dataset.contact)];if(!c)return;openSocialInvitation(c.name,c.phone);};
 
 document.querySelectorAll('[data-password]').forEach(button=>button.addEventListener('click',()=>{const input=$(button.dataset.password),show=input.type==='password';input.type=show?'text':'password';button.setAttribute('aria-pressed',String(show));button.setAttribute('aria-label',(show?'Ocultar':'Mostrar')+' '+(button.dataset.passwordLabel||(input.id==='passwordConfirm'?'contraseña de confirmación':'contraseña')));}));
 
 let pendingRecoveryCode=null;
 const normalizeRecoveryCode=value=>value.trim().replace(/\s|-/g,'').toUpperCase();
-$('setupRecovery').onclick=()=>{const bytes=crypto.getRandomValues(new Uint8Array(32));const hex=Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('').toUpperCase();pendingRecoveryCode=hex;$('recoveryGenerated').textContent=hex.match(/.{1,8}/g).join('-');$('recoveryConfirm').value='';$('recoverySetupError').textContent='';$('recoverySetupDialog').showModal();};
+$('setupRecovery').onclick=()=>{pendingRecoveryCode=generateRecoveryCode();$('recoveryGenerated').textContent=formatRecoveryCode(pendingRecoveryCode);$('recoveryConfirm').value='';$('recoverySetupError').textContent='';$('recoverySetupDialog').showModal();};
 $('recoverySetupDialog').addEventListener('close',()=>{pendingRecoveryCode=null;$('recoveryGenerated').textContent='';$('recoveryConfirm').value='';});
 $('recoverySetupForm').onsubmit=async e=>{e.preventDefault();if(!pendingRecoveryCode||normalizeRecoveryCode($('recoveryConfirm').value)!==pendingRecoveryCode){$('recoverySetupError').textContent='El código no coincide. Compruébalo e inténtalo de nuevo.';return;}const raw=new Uint8Array(pendingRecoveryCode.match(/../g).map(x=>parseInt(x,16)));const previous=recoveryKey;try{recoveryKey=await crypto.subtle.importKey('raw',raw,'AES-GCM',true,['encrypt','decrypt']);await save('Código de recuperación actualizado');$('recoverySetupDialog').close();$('recoveryStatus').textContent='Código activado. Crea una nueva copia de seguridad para incluirlo.';}catch(err){recoveryKey=previous;$('recoverySetupError').textContent='No se pudo activar el código. Inténtalo de nuevo.';}};
 function clearRecoverErrors(){for(const id of ['recoverCode','recoverPasswordConfirm'])$(id).removeAttribute('aria-invalid');$('recoverCodeError').textContent='';$('recoverPasswordError').textContent='';$('recoverError').textContent='';}
@@ -808,7 +979,7 @@ function markRecoverError(id,errorId,message){$(id).setAttribute('aria-invalid',
 for(const id of ['recoverCode','recoverPasswordConfirm'])$(id).addEventListener('input',()=>{$(id).removeAttribute('aria-invalid');$(id==='recoverCode'?'recoverCodeError':'recoverPasswordError').textContent='';});
 $('recoverOpen').onclick=()=>{$('recoverForm').reset();$('recoverSeller').value=$('sellerName').value;clearRecoverErrors();$('recoverDialog').showModal();};
 $('recoverDialog').addEventListener('close',()=>{$('recoverForm').reset();clearRecoverErrors();$('recoverDialog').querySelectorAll('[data-password]').forEach(button=>{const input=$(button.dataset.password);input.type='password';button.setAttribute('aria-pressed','false');button.setAttribute('aria-label','Mostrar '+button.dataset.passwordLabel);});});
-$('recoverForm').onsubmit=async e=>{e.preventDefault();clearRecoverErrors();try{const name=$('recoverSeller').value.trim();if(!name){$('recoverSeller').focus();throw Error('Escribe el nombre del vendedor o vendedora.');}const pass=$('recoverPassword').value;if(pass!==$('recoverPasswordConfirm').value){markRecoverError('recoverPasswordConfirm','recoverPasswordError','Las contraseñas no coinciden.');return;}const code=normalizeRecoveryCode($('recoverCode').value);if(!/^[0-9A-F]{64}$/.test(code)){markRecoverError('recoverCode','recoverCodeError','El código de recuperación debe tener 64 caracteres: números del 0 al 9 y letras de la A a la F.');return;}const file=$('recoverFile').files[0];if(file&&file.size>5000000)throw Error('La copia supera 5 MB.');const raw=file?await file.text():localStorage.getItem(storageKey);if(!raw)throw Error('No hay datos en este navegador. Selecciona una copia.');const vault=JSON.parse(raw);if(!vault.recovery)throw Error('Esta copia no tiene recuperación activada. Necesitas su contraseña original.');const rk=await crypto.subtle.importKey('raw',new Uint8Array(code.match(/../g).map(x=>parseInt(x,16))),'AES-GCM',true,['encrypt','decrypt']);const plaintext=await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes(vault.recovery.iv)},rk,bytes(vault.recovery.ciphertext));const result=JSON.parse(dec.decode(plaintext));if(!result||!Array.isArray(result.records)||!Array.isArray(result.contacts))throw Error('La copia no contiene datos válidos.');if(file&&localStorage.getItem(storageKey)&&!confirm('La copia recuperada reemplazará los datos de este navegador. ¿Continuar?'))return;const nextSalt=crypto.getRandomValues(new Uint8Array(16)),nextKey=await derive(pass,nextSalt);await saveQueue;const recoveredActivity=[...(Array.isArray(result.activity)?result.activity:[]),activityItem('Acceso recuperado','',name)];const recoveredContacts=contactsWithReservations(result.contacts,result.records);const newVault=await seal({...result,contacts:recoveredContacts,activity:recoveredActivity},nextKey,nextSalt,rk);localStorage.setItem(storageKey,newVault);data=result.records;contacts=recoveredContacts;notifications=Array.isArray(result.notifications)?result.notifications:[];activity=recoveredActivity;seller=name;salt=nextSalt;key=nextKey;recoveryKey=rk;$('recoverDialog').close();$('auth').hidden=true;$('app').hidden=false;$('lock').hidden=false;render();renderContacts();$('recoveryStatus').textContent='Acceso recuperado. Guarda una copia actualizada al salir.';}catch(err){$('recoverError').textContent=err.name==='OperationError'?'Código incorrecto o copia dañada.':err.message;}};
+$('recoverForm').onsubmit=async e=>{e.preventDefault();clearRecoverErrors();try{const name=$('recoverSeller').value.trim();if(!name){$('recoverSeller').focus();throw Error('Escribe el nombre del vendedor o vendedora.');}const pass=$('recoverPassword').value;if(pass!==$('recoverPasswordConfirm').value){markRecoverError('recoverPasswordConfirm','recoverPasswordError','Las contraseñas no coinciden.');return;}const code=normalizeRecoveryCode($('recoverCode').value);if(!/^[0-9A-F]{64}$/.test(code)){markRecoverError('recoverCode','recoverCodeError','El código de recuperación debe tener 64 caracteres: números del 0 al 9 y letras de la A a la F.');return;}const file=$('recoverFile').files[0]||$('loginBackup').files[0];if(file&&file.size>5000000)throw Error('La copia supera 5 MB.');const raw=file?await file.text():localStorage.getItem(storageKey);if(!raw)throw Error('No hay datos en este navegador. Selecciona una copia.');const vault=JSON.parse(raw);if(!vault.recovery)throw Error('Esta copia no tiene recuperación activada. Necesitas su contraseña original.');const rk=await crypto.subtle.importKey('raw',new Uint8Array(code.match(/../g).map(x=>parseInt(x,16))),'AES-GCM',true,['encrypt','decrypt']);const plaintext=await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes(vault.recovery.iv)},rk,bytes(vault.recovery.ciphertext));const result=JSON.parse(dec.decode(plaintext));if(!result||!Array.isArray(result.records)||!Array.isArray(result.contacts))throw Error('La copia no contiene datos válidos.');if(file&&localStorage.getItem(storageKey)&&!confirm('La copia recuperada reemplazará los datos de este navegador. ¿Continuar?'))return;const nextSalt=crypto.getRandomValues(new Uint8Array(16)),nextKey=await derive(pass,nextSalt);await saveQueue;const recoveredActivity=[...(Array.isArray(result.activity)?result.activity:[]),activityItem('Acceso recuperado','',name)];const recoveredContacts=contactsWithReservations(result.contacts,result.records);const newVault=await seal({...result,contacts:recoveredContacts,activity:recoveredActivity},nextKey,nextSalt,rk);localStorage.setItem(storageKey,newVault);data=result.records;contacts=recoveredContacts;notifications=Array.isArray(result.notifications)?result.notifications:[];activity=recoveredActivity;seller=name;salt=nextSalt;key=nextKey;recoveryKey=rk;$('loginBackup').value='';$('authForm').reset();$('recoverDialog').close();$('auth').hidden=true;$('app').hidden=false;$('lock').hidden=false;render();renderContacts();$('recoveryStatus').textContent='Acceso recuperado. Guarda una copia actualizada al salir.';}catch(err){$('recoverError').textContent=err.name==='OperationError'?'Código incorrecto o copia dañada.':err.message;}};
 
 locked();
 
