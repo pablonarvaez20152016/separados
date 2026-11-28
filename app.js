@@ -108,11 +108,16 @@ function openReminder(record) {
   }
   const rawPhone = phone.replace(/^\+/, '');
   const international = phone.startsWith('+') || /^57\d{10}$/.test(phone);
-  const expired = remaining(record.due) < 0;
-  const dueText = expired ? 'venció el' : 'vence el';
+  const daysUntilDue = remaining(record.due);
+  const expired = daysUntilDue < 0;
+  const dueText = expired ? 'venció el ' + record.due :
+    daysUntilDue === 0 ? 'vence hoy (' + record.due + ')' : 'está próximo a vencer. La fecha límite es el ' + record.due;
+  const callToAction = expired
+    ? 'Escríbenos hoy mismo para consultar si aún puedes retirar tu prenda.'
+    : 'Acércate hoy a la tienda para completar tu pago y evitar perder tu prenda. Si necesitas ayuda, respóndenos por aquí.';
   const message = 'Hola ' + record.client + ', somos Koquetas Boutique. Tu separado de ' +
-    record.description + ' ' + dueText + ' ' + record.due + '. Tu saldo pendiente es ' +
-    money(balance(record)) + '. Si necesitas ayuda, puedes responder a este mensaje. Gracias.';
+    record.description + ' ' + dueText + '. Tu saldo pendiente es ' +
+    money(balance(record)) + '. ' + callToAction;
   const body = encodeURIComponent(message);
 
   pendingReminder = {record, expired};
