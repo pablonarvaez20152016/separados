@@ -109,7 +109,11 @@ main:has(#app[hidden]) :is(#menuToggle, #newBtn) { display: none; }
   gap: 12px;
   align-items: start;
 }
-.reservation-insights { display: grid; gap: 8px; }
+.reservation-insights { display: grid; align-items: start; gap: 8px; }
+.expiration-cards { display: grid; gap: 8px; align-content: start; min-width: 0; }
+.overdue-card .tag { margin-left: 4px; padding: 2px 7px; }
+.overdue-card ul { max-height: 240px; overflow-y: auto; }
+.overdue-card time { color: #a22e24; }
 .reservation-insights .card { padding: 10px; }
 .reservation-insights h2 { font-size: 1.05rem; margin: 0 0 6px; }
 .reservation-insights ul { margin: 0; padding: 0; list-style: none; }
@@ -200,7 +204,7 @@ button:focus-visible, summary:focus-visible, .table-scroll:focus-visible { outli
 .reminder-links a:not([hidden]) { display: inline-block; padding: 8px 12px; border-radius: 8px; font-weight: 700; }
 .reminder-links a:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 @media (max-width: 640px) {
-  #app.sidebar-collapsed .sidebar { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  #app.sidebar-collapsed .sidebar { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 }
 #editor { max-width: 960px; }
 .editor-client { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }

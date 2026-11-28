@@ -187,58 +187,77 @@ confirmReminder.onclick = async () => {
   }
 };
 
+const isHistorical = record => Boolean(record.deletedAt) || balance(record) === 0;
+const historicalDate = record => record.deletedAt || record.payments.at(-1)?.date || record.createdDate || record.due;
+
 function render() {
-  const active = data.filter(record => balance(record) > 0);
+  const active = data.filter(record => !isHistorical(record));
   renderInsights(active);
   const alertDays = Number($('days').value);
   $('activeCount').textContent = active.length;
   $('dueCount').textContent = active.filter(record => remaining(record.due) <= alertDays).length;
   $('balance').textContent = money(active.reduce((sum, record) => sum + balance(record), 0));
   const query = $('search').value.trim().toLocaleLowerCase();
-  const rows = data.filter(record => (
+  const rows = active.filter(record => (
     [record.client, record.phone, record.description, record.brand].join(' ').toLocaleLowerCase().includes(query)
-  )).sort((a, b) => (balance(a) === 0) - (balance(b) === 0) || a.due.localeCompare(b.due));
+  )).sort((a, b) => a.due.localeCompare(b.due));
+  const history = data.filter(isHistorical)
+    .sort((a, b) => historicalDate(b).localeCompare(historicalDate(a)));
+  $('list').innerHTML = reservationRows(rows) || '<tr><td class="empty" colspan="8">No hay separados que coincidan.</td></tr>';
+  $('reservationHistory').innerHTML = reservationRows(history, true) ||
+    '<tr><td class="empty" colspan="8">Aún no hay separados en Histórico.</td></tr>';
+}
 
-  $('list').innerHTML = rows.map(record => {
-    const [label, cls] = status(record);
+function reservationRows(records, historical = false) {
+  return records.map(record => {
+    const [label, cls] = record.deletedAt ? ['Eliminado', 'late'] :
+      historical && record.total > 0 ? ['Retirado', ''] : status(record);
     const pending = balance(record);
     const id = escapeHTML(record.id);
     const action = (name, text) => '<button type="button" class="secondary" data-action="' +
       name + '" data-id="' + id + '">' + text + '</button>';
-    const pay = pending > 0 ? '<button type="button" data-action="pay" data-id="' + id + '">Abonar</button>' : '';
+    const pay = historical ? '' : '<button type="button" data-action="pay" data-id="' + id + '">Abonar</button>';
     const details = '<button type="button" class="secondary" data-action="details" data-id="' + id +
       '" aria-label="Ver abonos" title="Ver abonos"><svg aria-hidden="true" width="18" height="18" ' +
       'viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
       '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg></button>';
-    const activeActions = pending > 0 ? [
+    const actions = historical ? action('purge', 'Eliminar definitivamente') : [
       action('reminder', remaining(record.due) < 0 ? 'Notificar vencimiento' : 'Enviar recordatorio'),
       action('extend', 'Extender por excepción'),
-    ].join('') : '';
+      action('social', 'Invitar a redes'),
+      action('edit', 'Editar'),
+      action('delete', 'Eliminar'),
+    ].join('');
     return '<tr><th scope="row">' + escapeHTML(record.client) + '<small>' +
       escapeHTML(record.phone) + '</small></th><td><div class="quick-actions">' + pay + details + '</div>' +
       '<details class="row-actions"><summary>Más</summary><div class="buttons">' +
-      activeActions + action('social', 'Invitar a redes') + action('edit', 'Editar') +
-      action('delete', 'Eliminar') + '</div></details></td><td>' + escapeHTML(record.description) +
+      actions + '</div></details></td><td>' + escapeHTML(record.description) +
       (record.brand ? '<small>' + escapeHTML(record.brand) + '</small>' : '') +
       '</td><td class="date">' + escapeHTML(record.createdDate || '—') + '</td><td class="date">' +
       escapeHTML(record.due) + '<small class="tag ' + cls + '">' + label +
       '</small></td><td class="amount">' + money(record.total) + '</td><td class="amount">' +
       money(record.total - pending) + '</td><td class="amount pending-amount">' + money(pending) +
       '</td></tr>';
-  }).join('') || '<tr><td class="empty" colspan="8">No hay separados que coincidan.</td></tr>';
+  }).join('');
 }
 
 function renderInsights(active) {
-  const upcoming = active.filter(record => remaining(record.due) >= 0)
-    .sort((a, b) => a.due.localeCompare(b.due)).slice(0, 5);
-  $('upcomingList').innerHTML = upcoming.map(record =>
+  const expirationRows = records => records.map(record =>
     '<li><span><strong>' + escapeHTML(record.client) + '</strong><small>' +
     escapeHTML(record.description) + '</small></span><time datetime="' +
     escapeHTML(record.due) + '">' + escapeHTML(record.due) + '</time></li>'
-  ).join('') || '<li class="insight-empty">Sin vencimientos próximos</li>';
+  ).join('');
+  const byDueDate = [...active].sort((a, b) => a.due.localeCompare(b.due));
+  const overdue = byDueDate.filter(record => remaining(record.due) < 0);
+  const upcoming = byDueDate.filter(record => remaining(record.due) >= 0).slice(0, 5);
+  $('overdueCount').textContent = overdue.length;
+  $('overdueCount').hidden = overdue.length === 0;
+  $('overdueList').innerHTML = expirationRows(overdue) || '<li class="insight-empty">Sin separados vencidos</li>';
+  $('upcomingList').innerHTML = expirationRows(upcoming) || '<li class="insight-empty">Sin vencimientos próximos</li>';
 
   const references = new Map();
   for (const record of data) {
+    if (record.deletedAt) continue;
     const counted = new Set();
     for (const item of recordGarments(record)) {
       const name = item.description?.trim().replace(/\s+/g, ' ');
@@ -279,6 +298,10 @@ $('sidebarCreate').onclick = () => {
 
 function showView(id) {
   $('newBtn').hidden = id !== 'reservationsView';
+  if (id === 'contactsView') {
+    $('contactSearch').value = '';
+    renderContacts();
+  }
   if (id === 'notificationsView') renderNotifications();
   if (id === 'activityView') renderActivity();
   window.scrollTo(0, 0);
@@ -306,6 +329,32 @@ function phoneKey(value) {
   if (/^(?:(?:\+|00)?57)?3\d{9}$/.test(phone)) return '+57' + phone.slice(-10);
   if (!/^\+?\d{7,15}$/.test(phone)) return '';
   return phone.startsWith('00') ? '+' + phone.slice(2) : phone;
+}
+
+function contactKey(name, phone) {
+  const normalizedName = name.trim().replace(/\s+/g, ' ').normalize('NFC').toLocaleLowerCase('es-CO');
+  return JSON.stringify([normalizedName, phoneKey(phone) || phone.trim()]);
+}
+
+function contactsWithReservations(existing, records) {
+  const positions = new Map(existing.map((contact, index) => [contactKey(contact.name, contact.phone), index]));
+  let updated = existing;
+  for (const record of records) {
+    const name = record.client?.trim();
+    const phone = record.phone?.trim();
+    if (!name || !phone) continue;
+    const identity = contactKey(name, phone);
+    const index = positions.get(identity);
+    if (index !== undefined && updated[index].isClient) continue;
+    if (updated === existing) updated = [...existing];
+    if (index !== undefined) {
+      updated[index] = {...updated[index], isClient: true};
+    } else {
+      positions.set(identity, updated.length);
+      updated.push({name, phone, isClient: true, createdBy: record.createdBy});
+    }
+  }
+  return updated;
 }
 
 let filledClient = '';
@@ -372,7 +421,7 @@ $('contactsExport').onclick = async () => {
 };
 
 function locked(){setSettingsOpen(false);showView('reservationsView');document.querySelectorAll('[data-password]').forEach(button=>{const input=$(button.dataset.password);input.type='password';button.setAttribute('aria-pressed','false');button.setAttribute('aria-label',input.id==='passwordConfirm'?'Mostrar contraseña de confirmación':'Mostrar contraseña');});key=null;salt=null;recoveryKey=null;data=[];contacts=[];notifications=[];activity=[];seller='';$('sellerName').value='';$('activityList').textContent='';$('app').hidden=true;$('auth').hidden=false;$('lock').hidden=true;$('password').value='';$('passwordConfirm').value=''; const exists=!!localStorage.getItem(storageKey);$('authTitle').textContent=exists?'Abrir tu información':'Crea tu contraseña';$('authHelp').textContent=exists?'Ingresa la contraseña de este dispositivo.':'Usa al menos 12 caracteres. Si la olvidas, no podrás recuperar los datos.';$('confirmLabel').hidden=exists;$('passwordConfirm').required=!exists;}
-$('authForm').onsubmit=async e=>{e.preventDefault();$('authError').textContent='';try{const name=$('sellerName').value.trim();if(!name)throw Error('Escribe el nombre del vendedor o vendedora.');if(!window.isSecureContext||!crypto.subtle)throw Error('Abre la aplicación en HTTPS o localhost.');const pass=$('password').value, raw=localStorage.getItem(storageKey);if(raw){const v=await openVault(raw,pass);data=v.result;contacts=v.contacts;notifications=v.notifications;activity=v.activity;key=v.k;salt=v.s;recoveryKey=v.recoveryKey;}else{if(pass!==$('passwordConfirm').value)throw Error('Las contraseñas no coinciden.');salt=crypto.getRandomValues(new Uint8Array(16));key=await derive(pass,salt);data=[];contacts=[];notifications=[];activity=[];await save();}seller=name;$('password').value='';$('passwordConfirm').value='';$('auth').hidden=true;$('app').hidden=false;$('lock').hidden=false;render();renderContacts();}catch(err){$('authError').textContent=err.name==='OperationError'?'Contraseña incorrecta o copia dañada.':err.message;}};
+$('authForm').onsubmit=async e=>{e.preventDefault();$('authError').textContent='';try{const name=$('sellerName').value.trim();if(!name)throw Error('Escribe el nombre del vendedor o vendedora.');if(!window.isSecureContext||!crypto.subtle)throw Error('Abre la aplicación en HTTPS o localhost.');const pass=$('password').value, raw=localStorage.getItem(storageKey);if(raw){const v=await openVault(raw,pass);data=v.result;contacts=v.contacts;notifications=v.notifications;activity=v.activity;key=v.k;salt=v.s;recoveryKey=v.recoveryKey;contacts=contactsWithReservations(v.contacts,v.result);if(contacts!==v.contacts)await save();}else{if(pass!==$('passwordConfirm').value)throw Error('Las contraseñas no coinciden.');salt=crypto.getRandomValues(new Uint8Array(16));key=await derive(pass,salt);data=[];contacts=[];notifications=[];activity=[];await save();}seller=name;$('password').value='';$('passwordConfirm').value='';$('auth').hidden=true;$('app').hidden=false;$('lock').hidden=false;render();renderContacts();}catch(err){$('authError').textContent=err.name==='OperationError'?'Contraseña incorrecta o copia dañada.':err.message;}};
 $('lock').onclick=async()=>{const raw=localStorage.getItem(storageKey);if(!raw){locked();return;}try{if(window.showSaveFilePicker){const handle=await window.showSaveFilePicker({suggestedName:'separados-copia-cifrada.json',types:[{description:'Copia cifrada',accept:{'application/json':['.json']}}]});const writer=await handle.createWritable();await writer.write(raw);await writer.close();}else{const url=URL.createObjectURL(new Blob([raw],{type:'application/json'}));const a=document.createElement('a');a.href=url;a.download='separados-copia-cifrada.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);alert('Se inició la descarga. Comprueba que la copia se guardó; el navegador puede añadir un número al nombre.');}locked();}catch(err){if(err.name!=='AbortError')alert('No se pudo guardar la copia. La aplicación permanece abierta: '+err.message);}}; $('search').oninput=render; $('days').onchange=render;
 let garments = [];
 let editingGarment = null;
@@ -453,10 +502,20 @@ function addGarment() {
   return true;
 }
 
-for (const id of garmentFields) $(id).addEventListener('input', refreshGarmentSubtotal);
-$('addGarment').onclick = () => {
+function addGarmentAndFocus() {
   if (addGarment()) $('description').focus();
-};
+}
+
+for (const id of garmentFields) {
+  const field = $(id);
+  field.addEventListener('input', refreshGarmentSubtotal);
+  field.addEventListener('keydown', event => {
+    if (event.key !== 'Enter' || event.isComposing) return;
+    event.preventDefault();
+    addGarmentAndFocus();
+  });
+}
+$('addGarment').onclick = addGarmentAndFocus;
 $('garmentList').onclick = event => {
   const edit = event.target.closest('[data-edit-garment]');
   const remove = event.target.closest('[data-remove-garment]');
@@ -475,7 +534,17 @@ function clearInitialError() {
   $('initialError').textContent = '';
   $('initial').removeAttribute('aria-invalid');
 }
+function markInitialError(message) {
+  $('initialError').textContent = message;
+  $('initial').setAttribute('aria-invalid', 'true');
+}
 $('initial').addEventListener('input', clearInitialError);
+$('initial').addEventListener('invalid', () => markInitialError('Ingresa un valor mayor que $0.'));
+$('initial').addEventListener('keydown', event => {
+  if (event.key !== 'Enter' || event.isComposing) return;
+  event.preventDefault();
+  if (!event.repeat) $('editForm').requestSubmit();
+});
 
 function openEditor(record = null) {
   $('editForm').reset();
@@ -509,6 +578,13 @@ $('editForm').onsubmit = async event => {
   const error = $('editError');
   error.textContent = '';
   clearInitialError();
+  const old = data.find(record => record.id === $('editId').value);
+  const initial = readPesos('initial');
+  if (!old && (!Number.isSafeInteger(initial) || initial <= 0)) {
+    markInitialError('Ingresa un valor mayor que $0.');
+    $('initial').focus();
+    return;
+  }
   const draft = garmentDraft();
   const hasDraft = editingGarment || draft.description || draft.brand || draft.color !== defaultGarmentColor ||
     $('unitPrice').value.trim() || $('quantity').value.trim() !== '1';
@@ -519,13 +595,10 @@ $('editForm').onsubmit = async event => {
     return;
   }
 
-  const old = data.find(record => record.id === $('editId').value);
   const total = garmentTotal();
-  const initial = $('initial').value.trim() === '' ? 0 : readPesos('initial');
   const paid = old ? old.payments.reduce((sum, payment) => sum + payment.amount, 0) : initial;
-  if (!old && (!Number.isSafeInteger(initial) || initial < 0 || initial > total)) {
-    $('initialError').textContent = 'Ingresa $0 o un valor que no supere el total del separado.';
-    $('initial').setAttribute('aria-invalid', 'true');
+  if (!old && initial > total) {
+    markInitialError('El abono inicial no puede superar el total del separado.');
     $('initial').focus();
     return;
   }
@@ -558,11 +631,7 @@ $('editForm').onsubmit = async event => {
 
   const previous = data;
   const previousContacts = contacts;
-  if (!old) {
-    const phone = phoneKey(row.phone) || row.phone;
-    const known = contacts.some(contact => (phoneKey(contact.phone) || contact.phone) === phone);
-    if (!known) contacts = [...contacts, {name: row.client, phone: row.phone, isClient: true, createdBy: seller}];
-  }
+  contacts = contactsWithReservations(contacts, [row]);
   data = old ? data.map(record => record === old ? row : record) : [...data, row];
   const submit = event.currentTarget.querySelector('button[type="submit"], .actions button:not([type])');
   submit.disabled = true;
@@ -630,7 +699,30 @@ function openReservationDetail(record) {
   $('detailDialog').showModal();
 }
 
-$('list').onclick=async e=>{const b=e.target.closest('button[data-action]');if(!b)return;const r=data.find(x=>x.id===b.dataset.id);if(!r)return;switch(b.dataset.action){case 'pay':paymentId=r.id;$('paymentForm').reset();$('paymentInfo').textContent=`${r.client} · Saldo: ${money(balance(r))}`;$('paymentError').textContent='';$('paymentDialog').showModal();break;case 'extend':extensionId=r.id;$('extensionDate').value=addDays(r.due,15);$('extensionDate').min=addDays(r.due,1);$('extensionReason').value='';$('extensionInfo').textContent=`${r.client} · Vencimiento actual: ${r.due}. Se sugieren 15 días más.`;$('extensionError').textContent='';$('extensionDialog').showModal();break;case 'details':openReservationDetail(r);break;case 'reminder':openReminder(r);break;case 'social':{const phone=r.phone.replace(/[\s()-]/g,'');if(!/^\+?\d{7,15}$/.test(phone)){alert('Revisa el teléfono; incluye el indicativo del país si es necesario.');return;}const msg=`Hola ${r.client}, te invitamos a seguir a Koquetas Boutique en nuestras redes: TikTok https://www.tiktok.com/@koquetas_boutique4 e Instagram https://www.instagram.com/koquetas_boutique_/ ¡Te esperamos!`;if(confirm(`¿Deseas preparar este SMS para ${r.phone}?\n\n${msg}\n\nSe abrirá tu aplicación de mensajes para que lo revises y envíes.`))location.href=`sms:${phone}?body=${encodeURIComponent(msg)}`;break;}case 'edit':openEditor(r);break;case 'delete':if(confirm(`¿Eliminar el separado de ${r.client} y todos sus abonos?`)){const previous=data;data=data.filter(x=>x.id!==r.id);try{await save('Separado eliminado',reservationLabel(r));}catch{data=previous;alert('No se pudo eliminar el separado.');return;}render();} }};
+async function removeReservation(record, permanent) {
+  const question = permanent
+    ? '¿Borrar definitivamente el separado de ' + record.client + ' y sus abonos?'
+    : '¿Mover el separado de ' + record.client + ' a Histórico como eliminado?';
+  if (!confirm(question)) return;
+
+  const previous = data;
+  data = permanent ? data.filter(item => item !== record) : data.map(item =>
+    item === record ? {...record, deletedAt: new Date().toISOString(), deletedBy: seller} : item
+  );
+  try {
+    if (permanent) await save('Separado borrado definitivamente');
+    else await save('Separado eliminado', reservationLabel(record));
+  } catch {
+    data = previous;
+    alert('No se pudo eliminar el separado.');
+    return;
+  }
+  render();
+}
+
+async function handleReservationAction(e){const b=e.target.closest('button[data-action]');if(!b)return;const r=data.find(x=>x.id===b.dataset.id);if(!r)return;const action=b.dataset.action;if(action!=='details' && isHistorical(r)!==(action==='purge'))return;switch(action){case 'pay':paymentId=r.id;$('paymentForm').reset();$('paymentInfo').textContent=`${r.client} · Saldo: ${money(balance(r))}`;$('paymentError').textContent='';$('paymentDialog').showModal();break;case 'extend':extensionId=r.id;$('extensionDate').value=addDays(r.due,15);$('extensionDate').min=addDays(r.due,1);$('extensionReason').value='';$('extensionInfo').textContent=`${r.client} · Vencimiento actual: ${r.due}. Se sugieren 15 días más.`;$('extensionError').textContent='';$('extensionDialog').showModal();break;case 'details':openReservationDetail(r);break;case 'reminder':openReminder(r);break;case 'social':{const phone=r.phone.replace(/[\s()-]/g,'');if(!/^\+?\d{7,15}$/.test(phone)){alert('Revisa el teléfono; incluye el indicativo del país si es necesario.');return;}const msg=`Hola ${r.client}, te invitamos a seguir a Koquetas Boutique en nuestras redes: TikTok https://www.tiktok.com/@koquetas_boutique4 e Instagram https://www.instagram.com/koquetas_boutique_/ ¡Te esperamos!`;if(confirm(`¿Deseas preparar este SMS para ${r.phone}?\n\n${msg}\n\nSe abrirá tu aplicación de mensajes para que lo revises y envíes.`))location.href=`sms:${phone}?body=${encodeURIComponent(msg)}`;break;}case 'edit':openEditor(r);break;case 'delete':await removeReservation(r,false);break;case 'purge':await removeReservation(r,true);break;} }
+$('list').onclick = handleReservationAction;
+$('reservationHistory').onclick = handleReservationAction;
 $('extensionForm').onsubmit = async event => {
   event.preventDefault();
   const record = data.find(item => item.id === extensionId);
@@ -690,7 +782,7 @@ $('export').onclick = async () => {
     alert('No se pudo preparar la copia de seguridad.');
   }
 };
-$('import').onchange=async e=>{const file=e.target.files[0];if(!file)return;try{if(file.size>5000000)throw Error('La copia es demasiado grande.');const raw=await file.text(),pass=prompt('Contraseña con la que se cifró la copia:');if(pass===null)return;const v=await openVault(raw,pass);if(!confirm('La copia reemplazará todos los datos de este navegador. ¿Continuar?'))return;await saveQueue;const restoredActivity=[...v.activity,activityItem('Copia de seguridad importada')];const restored=await seal({records:v.result,contacts:v.contacts,notifications:v.notifications,activity:restoredActivity},v.k,v.s,v.recoveryKey);localStorage.setItem(storageKey,restored);data=v.result;contacts=v.contacts;notifications=v.notifications;activity=restoredActivity;key=v.k;salt=v.s;recoveryKey=v.recoveryKey;render();renderContacts();alert('Copia importada. Se usará la contraseña de la copia.');}catch(err){alert('No se pudo importar. Verifica el archivo y su contraseña.');}finally{e.target.value='';}};
+$('import').onchange=async e=>{const file=e.target.files[0];if(!file)return;try{if(file.size>5000000)throw Error('La copia es demasiado grande.');const raw=await file.text(),pass=prompt('Contraseña con la que se cifró la copia:');if(pass===null)return;const v=await openVault(raw,pass);if(!confirm('La copia reemplazará todos los datos de este navegador. ¿Continuar?'))return;await saveQueue;const restoredActivity=[...v.activity,activityItem('Copia de seguridad importada')];const restoredContacts=contactsWithReservations(v.contacts,v.result);const restored=await seal({records:v.result,contacts:restoredContacts,notifications:v.notifications,activity:restoredActivity},v.k,v.s,v.recoveryKey);localStorage.setItem(storageKey,restored);data=v.result;contacts=restoredContacts;notifications=v.notifications;activity=restoredActivity;key=v.k;salt=v.s;recoveryKey=v.recoveryKey;render();renderContacts();alert('Copia importada. Se usará la contraseña de la copia.');}catch(err){alert('No se pudo importar. Verifica el archivo y su contraseña.');}finally{e.target.value='';}};
 
 function parseContactsCsv(text){const rows=[];let row=[],field='',quoted=false;text=text.replace(/^\uFEFF/,'');for(let i=0;i<text.length;i++){const c=text[i];if(quoted){if(c==='"'&&text[i+1]==='"'){field+='"';i++;}else if(c==='"')quoted=false;else field+=c;}else if(c==='"')quoted=true;else if(c===','){row.push(field);field='';}else if(c==='\n'||c==='\r'){if(c==='\r'&&text[i+1]==='\n')i++;row.push(field);rows.push(row);row=[];field='';}else field+=c;}if(quoted)throw Error('El CSV tiene comillas sin cerrar.');if(field||row.length){row.push(field);rows.push(row);}if(rows.length<2)throw Error('El archivo no contiene contactos.');const headers=rows.shift().map(x=>x.trim().toLowerCase());const find=(r,names)=>{for(const name of names){const i=headers.indexOf(name);if(i>=0&&r[i]?.trim())return r[i].trim();}return '';};const cols=headers.map((h,i)=>/^(phone|teléfono|telefono)\s*\d*\s*-\s*(value|valor)$/.test(h)||/^(phone|teléfono|telefono)\s*\d*$/.test(h)?i:-1).filter(i=>i>=0);if(!cols.length)throw Error('No se encontraron teléfonos. Exporta en formato CSV de Google.');return rows.map(r=>({name:find(r,['name','nombre'])||[find(r,['first name','given name','nombre de pila']),find(r,['last name','family name','apellidos'])].filter(Boolean).join(' '),phone:cols.map(i=>(r[i]||'').trim()).find(Boolean)||''})).filter(c=>c.name&&c.phone);}
 const contactDisplayName = contact => contact.isClient ? 'Clienta ' + contact.name : contact.name;
@@ -711,7 +803,7 @@ function markRecoverError(id,errorId,message){$(id).setAttribute('aria-invalid',
 for(const id of ['recoverCode','recoverPasswordConfirm'])$(id).addEventListener('input',()=>{$(id).removeAttribute('aria-invalid');$(id==='recoverCode'?'recoverCodeError':'recoverPasswordError').textContent='';});
 $('recoverOpen').onclick=()=>{$('recoverForm').reset();$('recoverSeller').value=$('sellerName').value;clearRecoverErrors();$('recoverDialog').showModal();};
 $('recoverDialog').addEventListener('close',()=>{$('recoverForm').reset();clearRecoverErrors();$('recoverDialog').querySelectorAll('[data-password]').forEach(button=>{const input=$(button.dataset.password);input.type='password';button.setAttribute('aria-pressed','false');button.setAttribute('aria-label','Mostrar '+button.dataset.passwordLabel);});});
-$('recoverForm').onsubmit=async e=>{e.preventDefault();clearRecoverErrors();try{const name=$('recoverSeller').value.trim();if(!name){$('recoverSeller').focus();throw Error('Escribe el nombre del vendedor o vendedora.');}const pass=$('recoverPassword').value;if(pass!==$('recoverPasswordConfirm').value){markRecoverError('recoverPasswordConfirm','recoverPasswordError','Las contraseñas no coinciden.');return;}const code=normalizeRecoveryCode($('recoverCode').value);if(!/^[0-9A-F]{64}$/.test(code)){markRecoverError('recoverCode','recoverCodeError','El código de recuperación debe tener 64 caracteres: números del 0 al 9 y letras de la A a la F.');return;}const file=$('recoverFile').files[0];if(file&&file.size>5000000)throw Error('La copia supera 5 MB.');const raw=file?await file.text():localStorage.getItem(storageKey);if(!raw)throw Error('No hay datos en este navegador. Selecciona una copia.');const vault=JSON.parse(raw);if(!vault.recovery)throw Error('Esta copia no tiene recuperación activada. Necesitas su contraseña original.');const rk=await crypto.subtle.importKey('raw',new Uint8Array(code.match(/../g).map(x=>parseInt(x,16))),'AES-GCM',true,['encrypt','decrypt']);const plaintext=await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes(vault.recovery.iv)},rk,bytes(vault.recovery.ciphertext));const result=JSON.parse(dec.decode(plaintext));if(!result||!Array.isArray(result.records)||!Array.isArray(result.contacts))throw Error('La copia no contiene datos válidos.');if(file&&localStorage.getItem(storageKey)&&!confirm('La copia recuperada reemplazará los datos de este navegador. ¿Continuar?'))return;const nextSalt=crypto.getRandomValues(new Uint8Array(16)),nextKey=await derive(pass,nextSalt);await saveQueue;const recoveredActivity=[...(Array.isArray(result.activity)?result.activity:[]),activityItem('Acceso recuperado','',name)];const newVault=await seal({...result,activity:recoveredActivity},nextKey,nextSalt,rk);localStorage.setItem(storageKey,newVault);data=result.records;contacts=result.contacts;notifications=Array.isArray(result.notifications)?result.notifications:[];activity=recoveredActivity;seller=name;salt=nextSalt;key=nextKey;recoveryKey=rk;$('recoverDialog').close();$('auth').hidden=true;$('app').hidden=false;$('lock').hidden=false;render();renderContacts();$('recoveryStatus').textContent='Acceso recuperado. Guarda una copia actualizada al salir.';}catch(err){$('recoverError').textContent=err.name==='OperationError'?'Código incorrecto o copia dañada.':err.message;}};
+$('recoverForm').onsubmit=async e=>{e.preventDefault();clearRecoverErrors();try{const name=$('recoverSeller').value.trim();if(!name){$('recoverSeller').focus();throw Error('Escribe el nombre del vendedor o vendedora.');}const pass=$('recoverPassword').value;if(pass!==$('recoverPasswordConfirm').value){markRecoverError('recoverPasswordConfirm','recoverPasswordError','Las contraseñas no coinciden.');return;}const code=normalizeRecoveryCode($('recoverCode').value);if(!/^[0-9A-F]{64}$/.test(code)){markRecoverError('recoverCode','recoverCodeError','El código de recuperación debe tener 64 caracteres: números del 0 al 9 y letras de la A a la F.');return;}const file=$('recoverFile').files[0];if(file&&file.size>5000000)throw Error('La copia supera 5 MB.');const raw=file?await file.text():localStorage.getItem(storageKey);if(!raw)throw Error('No hay datos en este navegador. Selecciona una copia.');const vault=JSON.parse(raw);if(!vault.recovery)throw Error('Esta copia no tiene recuperación activada. Necesitas su contraseña original.');const rk=await crypto.subtle.importKey('raw',new Uint8Array(code.match(/../g).map(x=>parseInt(x,16))),'AES-GCM',true,['encrypt','decrypt']);const plaintext=await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes(vault.recovery.iv)},rk,bytes(vault.recovery.ciphertext));const result=JSON.parse(dec.decode(plaintext));if(!result||!Array.isArray(result.records)||!Array.isArray(result.contacts))throw Error('La copia no contiene datos válidos.');if(file&&localStorage.getItem(storageKey)&&!confirm('La copia recuperada reemplazará los datos de este navegador. ¿Continuar?'))return;const nextSalt=crypto.getRandomValues(new Uint8Array(16)),nextKey=await derive(pass,nextSalt);await saveQueue;const recoveredActivity=[...(Array.isArray(result.activity)?result.activity:[]),activityItem('Acceso recuperado','',name)];const recoveredContacts=contactsWithReservations(result.contacts,result.records);const newVault=await seal({...result,contacts:recoveredContacts,activity:recoveredActivity},nextKey,nextSalt,rk);localStorage.setItem(storageKey,newVault);data=result.records;contacts=recoveredContacts;notifications=Array.isArray(result.notifications)?result.notifications:[];activity=recoveredActivity;seller=name;salt=nextSalt;key=nextKey;recoveryKey=rk;$('recoverDialog').close();$('auth').hidden=true;$('app').hidden=false;$('lock').hidden=false;render();renderContacts();$('recoveryStatus').textContent='Acceso recuperado. Guarda una copia actualizada al salir.';}catch(err){$('recoverError').textContent=err.name==='OperationError'?'Código incorrecto o copia dañada.':err.message;}};
 
 locked();
 
