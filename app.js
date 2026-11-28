@@ -580,7 +580,57 @@ $('editForm').onsubmit = async event => {
   render();
   if (contacts !== previousContacts) renderContacts();
 };
-$('list').onclick=async e=>{const b=e.target.closest('button[data-action]');if(!b)return;const r=data.find(x=>x.id===b.dataset.id);if(!r)return;switch(b.dataset.action){case 'pay':paymentId=r.id;$('paymentForm').reset();$('paymentInfo').textContent=`${r.client} · Saldo: ${money(balance(r))}`;$('paymentError').textContent='';$('paymentDialog').showModal();break;case 'extend':extensionId=r.id;$('extensionDate').value=addDays(r.due,15);$('extensionDate').min=addDays(r.due,1);$('extensionReason').value='';$('extensionInfo').textContent=`${r.client} · Vencimiento actual: ${r.due}. Se sugieren 15 días más.`;$('extensionError').textContent='';$('extensionDialog').showModal();break;case 'details':$('detailContent').innerHTML=`<h2>Abonos de ${escapeHTML(r.client)}</h2><p>${escapeHTML(r.description)} · Saldo ${money(balance(r))}</p><p>Vendedor/a al crear: ${escapeHTML(r.createdBy||'—')}</p>`+(r.payments.length?`<ul class="history">${r.payments.map(p=>`<li><b>${money(p.amount)}</b> · ${new Date(p.date).toLocaleDateString('es-CO')} · ${escapeHTML(p.note||'Abono')}${p.seller?' · '+escapeHTML(p.seller):''}</li>`).join('')}</ul>`:'<p>Aún no hay abonos.</p>')+`<h3>Historial de excepciones</h3>`+((r.extensions||[]).length?`<ul class="history">${r.extensions.map(x=>`<li>${escapeHTML(x.previousDue)} → <b>${escapeHTML(x.newDue)}</b> · ${escapeHTML(x.reason)} · ${new Date(x.date).toLocaleDateString('es-CO')}${x.seller?' · '+escapeHTML(x.seller):''}</li>`).join('')}</ul>`:'<p>Sin excepciones registradas.</p>');$('detailDialog').showModal();break;case 'reminder':openReminder(r);break;case 'social':{const phone=r.phone.replace(/[\s()-]/g,'');if(!/^\+?\d{7,15}$/.test(phone)){alert('Revisa el teléfono; incluye el indicativo del país si es necesario.');return;}const msg=`Hola ${r.client}, te invitamos a seguir a Koquetas Boutique en nuestras redes: TikTok https://www.tiktok.com/@koquetas_boutique4 e Instagram https://www.instagram.com/koquetas_boutique_/ ¡Te esperamos!`;if(confirm(`¿Deseas preparar este SMS para ${r.phone}?\n\n${msg}\n\nSe abrirá tu aplicación de mensajes para que lo revises y envíes.`))location.href=`sms:${phone}?body=${encodeURIComponent(msg)}`;break;}case 'edit':openEditor(r);break;case 'delete':if(confirm(`¿Eliminar el separado de ${r.client} y todos sus abonos?`)){const previous=data;data=data.filter(x=>x.id!==r.id);try{await save('Separado eliminado',reservationLabel(r));}catch{data=previous;alert('No se pudo eliminar el separado.');return;}render();} }};
+function openReservationDetail(record) {
+  const pending = balance(record);
+  const payments = record.payments;
+  const extensions = record.extensions || [];
+  const garments = recordGarments(record);
+  $('detailTitle').textContent = 'Detalle del separado';
+  $('detailMetadata').textContent = [record.client, record.createdDate, 'Vence ' + record.due].filter(Boolean).join(' · ');
+  $('detailEmployee').textContent = record.createdBy || 'Sin registrar';
+
+  const historyDate = value => {
+    const date = new Date(value);
+    return Number.isNaN(date.getTime()) ? '—' : notificationDate.format(date);
+  };
+  const metric = (label, amount, cls = '') =>
+    '<div class="detail-metric ' + cls + '"><span>' + label + '</span><strong>' + money(amount) + '</strong></div>';
+  const itemRows = garments.map(item =>
+    '<tr><th scope="row">' + escapeHTML(item.description) + '<small>' +
+    escapeHTML([item.brand, item.color].filter(Boolean).join(' · ')) +
+    '</small></th><td class="amount">' + item.quantity + '</td><td class="amount">' +
+    money(item.unitPrice) + '</td><td class="amount">' + money(garmentValue(item)) + '</td></tr>'
+  ).join('');
+  const paymentItems = payments.map(payment =>
+    '<li><div><strong>' + money(payment.amount) + '</strong><time>' +
+    escapeHTML(historyDate(payment.date)) + '</time></div><small>' +
+    escapeHTML([payment.note || 'Abono', payment.seller].filter(Boolean).join(' · ')) + '</small></li>'
+  ).join('');
+  const extensionItems = extensions.map(extension =>
+    '<li><div><strong>' + escapeHTML(extension.previousDue) + ' → ' + escapeHTML(extension.newDue) +
+    '</strong><time>' + escapeHTML(historyDate(extension.date)) + '</time></div><small>' +
+    escapeHTML([extension.reason, extension.seller].filter(Boolean).join(' · ')) +
+    '</small></li>'
+  ).join('');
+  $('detailContent').innerHTML =
+    '<div class="detail-summary">' + metric('Total separado', record.total) +
+    metric('Total abonado (' + payments.length + ')', record.total - pending) +
+    metric('Saldo pendiente', pending, 'detail-pending') + '</div>' +
+    '<div class="detail-grid"><section><h3>Prendas separadas</h3>' +
+    '<div class="table-scroll" tabindex="0" role="region" aria-label="Prendas separadas"><table class="detail-table">' +
+    '<thead><tr><th scope="col">Prenda</th><th scope="col" class="amount">Cantidad</th>' +
+    '<th scope="col" class="amount">Valor unitario</th><th scope="col" class="amount">Subtotal</th></tr></thead><tbody>' +
+    itemRows + '</tbody></table></div></section><div><section><h3>Abonos registrados</h3>' +
+    (paymentItems ? '<ul class="detail-history">' + paymentItems + '</ul>' :
+      '<p class="detail-empty">Aún no hay abonos registrados.</p>') +
+    '</section><section><h3>Historial de excepciones</h3>' +
+    (extensionItems ? '<ul class="detail-history">' + extensionItems + '</ul>' :
+      '<p class="detail-empty">Sin excepciones registradas.</p>') +
+    '</section></div></div>';
+  $('detailDialog').showModal();
+}
+
+$('list').onclick=async e=>{const b=e.target.closest('button[data-action]');if(!b)return;const r=data.find(x=>x.id===b.dataset.id);if(!r)return;switch(b.dataset.action){case 'pay':paymentId=r.id;$('paymentForm').reset();$('paymentInfo').textContent=`${r.client} · Saldo: ${money(balance(r))}`;$('paymentError').textContent='';$('paymentDialog').showModal();break;case 'extend':extensionId=r.id;$('extensionDate').value=addDays(r.due,15);$('extensionDate').min=addDays(r.due,1);$('extensionReason').value='';$('extensionInfo').textContent=`${r.client} · Vencimiento actual: ${r.due}. Se sugieren 15 días más.`;$('extensionError').textContent='';$('extensionDialog').showModal();break;case 'details':openReservationDetail(r);break;case 'reminder':openReminder(r);break;case 'social':{const phone=r.phone.replace(/[\s()-]/g,'');if(!/^\+?\d{7,15}$/.test(phone)){alert('Revisa el teléfono; incluye el indicativo del país si es necesario.');return;}const msg=`Hola ${r.client}, te invitamos a seguir a Koquetas Boutique en nuestras redes: TikTok https://www.tiktok.com/@koquetas_boutique4 e Instagram https://www.instagram.com/koquetas_boutique_/ ¡Te esperamos!`;if(confirm(`¿Deseas preparar este SMS para ${r.phone}?\n\n${msg}\n\nSe abrirá tu aplicación de mensajes para que lo revises y envíes.`))location.href=`sms:${phone}?body=${encodeURIComponent(msg)}`;break;}case 'edit':openEditor(r);break;case 'delete':if(confirm(`¿Eliminar el separado de ${r.client} y todos sus abonos?`)){const previous=data;data=data.filter(x=>x.id!==r.id);try{await save('Separado eliminado',reservationLabel(r));}catch{data=previous;alert('No se pudo eliminar el separado.');return;}render();} }};
 $('extensionForm').onsubmit = async event => {
   event.preventDefault();
   const record = data.find(item => item.id === extensionId);
