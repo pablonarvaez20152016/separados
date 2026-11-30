@@ -1,6 +1,6 @@
 ﻿'use strict';
 const $ = id => document.getElementById(id), storageKey = 'separados.v1', enc = new TextEncoder(), dec = new TextDecoder();
-let data = [], contacts = [], notifications = [], activity = [], seller = '', key = null, salt = null, recoveryKey = null, paymentId = null, extensionId = null;
+let data = [], contacts = [], notifications = [], activity = [], storeLogo = '', seller = '', key = null, salt = null, recoveryKey = null, paymentId = null, extensionId = null;
 function b64(value) {
   let binary = '';
   for (let offset = 0; offset < value.length; offset += 16384) {
@@ -11,7 +11,7 @@ function b64(value) {
 const bytes = str => Uint8Array.from(atob(str), c => c.charCodeAt(0));
 async function derive(password, s) { const base = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveKey']); return crypto.subtle.deriveKey({name:'PBKDF2', salt:s, iterations:600000, hash:'SHA-256'}, base, {name:'AES-GCM', length:256}, false, ['encrypt','decrypt']); }
 async function seal(value, k, s, rk=null) { const iv=crypto.getRandomValues(new Uint8Array(12)); const recoveryBytes=rk?new Uint8Array(await crypto.subtle.exportKey('raw',rk)):null;const inner={...value,...(recoveryBytes?{recoverySecret:b64(recoveryBytes)}:{})};const ciphertext=await crypto.subtle.encrypt({name:'AES-GCM',iv},k,enc.encode(JSON.stringify(inner)));const result={version:1,salt:b64(s),iv:b64(iv),ciphertext:b64(new Uint8Array(ciphertext))};if(rk){const recoveryIv=crypto.getRandomValues(new Uint8Array(12));const recoveryCiphertext=await crypto.subtle.encrypt({name:'AES-GCM',iv:recoveryIv},rk,enc.encode(JSON.stringify(value)));result.recovery={iv:b64(recoveryIv),ciphertext:b64(new Uint8Array(recoveryCiphertext))};}return JSON.stringify(result); }
-async function openVault(raw, password) { const v=JSON.parse(raw); if(v.version!==1) throw Error('Formato desconocido'); const s=bytes(v.salt), k=await derive(password,s); const plaintext=await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes(v.iv)},k,bytes(v.ciphertext)); const result=JSON.parse(dec.decode(plaintext)); if(Array.isArray(result)) return {result,contacts:[],notifications:[],activity:[],k,s,recoveryKey:null}; if(!result||!Array.isArray(result.records)||!Array.isArray(result.contacts)) throw Error('Datos inválidos'); return {result:result.records,contacts:result.contacts,notifications:Array.isArray(result.notifications)?result.notifications:[],activity:Array.isArray(result.activity)?result.activity:[],k,s,recoveryKey:result.recoverySecret?await crypto.subtle.importKey('raw',bytes(result.recoverySecret),'AES-GCM',true,['encrypt','decrypt']):null}; }
+async function openVault(raw, password) { const v=JSON.parse(raw); if(v.version!==1) throw Error('Formato desconocido'); const s=bytes(v.salt), k=await derive(password,s); const plaintext=await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes(v.iv)},k,bytes(v.ciphertext)); const result=JSON.parse(dec.decode(plaintext)); if(Array.isArray(result)) return {result,contacts:[],notifications:[],activity:[],k,s,recoveryKey:null}; if(!result||!Array.isArray(result.records)||!Array.isArray(result.contacts)) throw Error('Datos inválidos'); return {result:result.records,contacts:result.contacts,notifications:Array.isArray(result.notifications)?result.notifications:[],activity:Array.isArray(result.activity)?result.activity:[],storeLogo:safeStoreLogo(result.storeLogo),k,s,recoveryKey:result.recoverySecret?await crypto.subtle.importKey('raw',bytes(result.recoverySecret),'AES-GCM',true,['encrypt','decrypt']):null}; }
 let saveQueue = Promise.resolve();
 function activityItem(action, detail = '', actor = seller) {
   return {action, detail, seller: actor, date: new Date().toISOString()};
@@ -19,7 +19,7 @@ function activityItem(action, detail = '', actor = seller) {
 
 function save(action, detail) {
   const event = action ? activityItem(action, detail) : null;
-  const snapshot = {records: data, contacts, notifications};
+  const snapshot = {records: data, contacts, notifications, storeLogo};
   const credentials = [key, salt, recoveryKey];
   const operation = saveQueue.then(async () => {
     const nextActivity = event ? [...activity, event] : activity;
@@ -147,6 +147,7 @@ $('reminderWhatsApp').addEventListener('click', () => {
 async function saveReminder(channel) {
   const record = pendingReminder;
   const entry = {
+    reservationId: record.id,
     client: record.client, phone: record.phone, description: record.description,
     due: record.due, channel, seller, sentAt: new Date().toISOString(),
   };
@@ -174,8 +175,15 @@ confirmWhatsApp.onclick = async () => {
   }
 };
 
-const isHistorical = record => Boolean(record.deletedAt) || balance(record) === 0;
-const historicalDate = record => record.deletedAt || record.payments.at(-1)?.date || record.createdDate || record.due;
+const isHistorical = record => Boolean(record.deletedAt || record.nonPickup) || balance(record) === 0;
+const historicalDate = record => record.deletedAt || record.nonPickup?.date || record.payments.at(-1)?.date || record.createdDate || record.due;
+const canMarkNonPickup = record => !record.deletedAt && !record.nonPickup && remaining(record.due) < 0;
+
+function historyState(record) {
+  if (record.deletedAt) return 'deleted';
+  if (record.nonPickup) return 'nonPickup';
+  return record.total > 0 ? 'withdrawn' : 'zero';
+}
 
 function render() {
   const active = data.filter(record => !isHistorical(record));
@@ -188,16 +196,18 @@ function render() {
   const rows = active.filter(record => (
     [record.client, record.phone, record.description, record.brand].join(' ').toLocaleLowerCase().includes(query)
   )).sort((a, b) => a.due.localeCompare(b.due));
-  const history = data.filter(isHistorical)
+  const filter = $('historyState').value;
+  const history = data.filter(record => isHistorical(record) && (!filter || historyState(record) === filter))
     .sort((a, b) => historicalDate(b).localeCompare(historicalDate(a)));
   $('list').innerHTML = reservationRows(rows) || emptyTableRow(8, 'No hay separados que coincidan.');
   $('reservationHistory').innerHTML = reservationRows(history, true) ||
-    emptyTableRow(8, 'Aún no hay separados en Histórico.');
+    emptyTableRow(8, filter ? 'No hay separados con este estado.' : 'Aún no hay separados en Histórico.');
 }
+$('historyState').onchange = render;
 
 function reservationRows(records, historical = false) {
   return records.map(record => {
-    const [label, cls] = record.deletedAt ? ['Eliminado', 'late'] :
+    const [label, cls] = record.deletedAt ? ['Eliminado', 'late'] : record.nonPickup ? ['No retirado', 'warn'] :
       historical && record.total > 0 ? ['Retirado', ''] : status(record);
     const pending = balance(record);
     const id = escapeHTML(record.id);
@@ -208,11 +218,13 @@ function reservationRows(records, historical = false) {
       '" aria-label="Ver abonos" title="Ver abonos"><svg aria-hidden="true" width="18" height="18" ' +
       'viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
       '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg></button>';
-    const actions = historical ? action('purge', 'Eliminar definitivamente') : [
+    const nonPickupAction = canMarkNonPickup(record) ? action('nonPickup', 'Marcar como no retirado') : '';
+    const actions = historical ? nonPickupAction + action('purge', 'Eliminar definitivamente') : [
       action('reminder', remaining(record.due) < 0 ? 'Notificar vencimiento' : 'Enviar recordatorio'),
       action('extend', 'Extender por excepción'),
       socialInvitationLink(record.client, record.phone),
       action('edit', 'Editar'),
+      nonPickupAction,
       action('delete', 'Eliminar'),
     ].join('');
     return '<tr role="row"><th role="rowheader" scope="row">' + escapeHTML(record.client) + '<small>' +
@@ -243,7 +255,7 @@ function renderInsights(active) {
 
   const references = new Map();
   for (const record of data) {
-    if (record.deletedAt) continue;
+    if (record.deletedAt || record.nonPickup) continue;
     const counted = new Set();
     for (const item of recordGarments(record)) {
       const name = item.description?.trim().replace(/\s+/g, ' ');
@@ -317,7 +329,7 @@ document.querySelectorAll('[data-file]').forEach(button => {
 });
 $('sidebarExport').onclick = () => {
   showView('contactsView');
-  $('contactsExport').click();
+  $('contactFrom').focus();
 };
 
 function phoneKey(value) {
@@ -346,7 +358,7 @@ function contactKey(name, phone) {
   return JSON.stringify([normalizedName, phoneKey(phone) || phone.trim()]);
 }
 
-function contactsWithReservations(existing, records) {
+function contactsWithReservations(existing, records, createdOn) {
   const positions = new Map(existing.map((contact, index) => [contactKey(contact.name, contact.phone), index]));
   let updated = existing;
   for (const record of records) {
@@ -361,7 +373,7 @@ function contactsWithReservations(existing, records) {
       updated[index] = {...updated[index], isClient: true};
     } else {
       positions.set(identity, updated.length);
-      updated.push({name, phone, isClient: true, createdBy: record.createdBy});
+      updated.push({name, phone, isClient: true, createdBy: record.createdBy, createdOn});
     }
   }
   return updated;
@@ -415,19 +427,26 @@ function csvCell(value, isPhone = false) {
   const safeValue = formula && !(isPhone && phoneKey(text)) ? "'" + text : text;
   return '"' + safeValue.replace(/"/g, '""') + '"';
 }
+const selectedContacts = new Set();
+let visibleContactIndices = [];
+let exportingContacts = false;
+
 $('contactsExport').onclick = async () => {
-  if (!contacts.length) {
-    $('contactsStatus').textContent = 'No hay contactos guardados para exportar.';
-    return;
-  }
-  const rows = contacts.map(contact => [csvCell(contact.name), csvCell(contact.phone, true)].join(','));
+  if (!selectedContacts.size || exportingContacts) return;
+  const rows = contacts.filter((_, index) => selectedContacts.has(index)).map(contact =>
+    [csvCell(contact.name), csvCell(contact.phone, true), csvCell(contact.createdOn || '')].join(',')
+  );
+  exportingContacts = true;
+  updateContactSelection();
   try {
     await save('Contactos exportados', String(rows.length));
+    downloadFile('\uFEFF' + ['Name,Phone 1 - Value,Fecha de creación', ...rows].join('\r\n'), 'text/csv;charset=utf-8', 'separados-contactos.csv');
   } catch {
     $('contactsStatus').textContent = 'No se pudo registrar la exportación.';
-    return;
+  } finally {
+    exportingContacts = false;
+    updateContactSelection();
   }
-  downloadFile('\uFEFF' + ['Name,Phone 1 - Value', ...rows].join('\r\n'), 'text/csv;charset=utf-8', 'separados-contactos.csv');
 };
 
 function updateAuthMode() {
@@ -456,6 +475,79 @@ $('clearLoginBackup').onclick = () => {
   updateAuthMode();
 };
 
+const standardLogo = 'logo-tienda.svg';
+const maxLogoData = 300000;
+
+function safeStoreLogo(value) {
+  return typeof value === 'string' && value.length <= maxLogoData &&
+    /^data:image\/png;base64,[A-Za-z0-9+/]+={0,2}$/.test(value) ? value : '';
+}
+
+function applyStoreLogo() {
+  const src = storeLogo || standardLogo;
+  $('storeLogo').src = src;
+  $('storeLogo').classList.toggle('generic-logo', !storeLogo);
+  $('storeLogoPreview').src = src;
+  $('storeFavicon').href = src;
+  $('storeFavicon').type = storeLogo ? 'image/png' : 'image/svg+xml';
+  $('resetStoreLogo').disabled = !storeLogo;
+}
+
+async function resizeStoreLogo(file) {
+  if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type) || file.size > 4000000) {
+    throw Error('Selecciona una imagen PNG, JPG o WebP de hasta 4 MB.');
+  }
+  const url = URL.createObjectURL(file);
+  try {
+    const image = new Image();
+    image.src = url;
+    await image.decode();
+    const scale = Math.min(1, 320 / image.naturalWidth, 160 / image.naturalHeight);
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+    canvas.getContext('2d').drawImage(image, 0, 0, canvas.width, canvas.height);
+    const result = safeStoreLogo(canvas.toDataURL('image/png'));
+    if (!result) throw Error('No se pudo preparar el logo. Prueba con una imagen más pequeña.');
+    return result;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+let updatingStoreLogo = false;
+async function changeStoreLogo(file = null) {
+  if (updatingStoreLogo || !key) return;
+  updatingStoreLogo = true;
+  const currentKey = key;
+  const previous = storeLogo;
+  const status = $('storeLogoStatus');
+  status.textContent = '';
+  try {
+    const next = file ? await resizeStoreLogo(file) : '';
+    if (key !== currentKey || $('lock').disabled) return;
+    storeLogo = next;
+    await save(file ? 'Logo de la tienda actualizado' : 'Logo estándar restaurado');
+    if (key !== currentKey) return;
+    applyStoreLogo();
+    status.textContent = file ? 'Logo guardado en la copia cifrada.' : 'Logo estándar activado.';
+  } catch (error) {
+    if (key === currentKey) {
+      storeLogo = previous;
+      status.textContent = error.message || 'No se pudo guardar el logo.';
+    }
+  } finally {
+    updatingStoreLogo = false;
+  }
+}
+
+$('storeLogoFile').onchange = async event => {
+  const input = event.target;
+  if (input.files[0]) await changeStoreLogo(input.files[0]);
+  input.value = '';
+};
+$('resetStoreLogo').onclick = () => changeStoreLogo();
+
 function locked() {
   setSettingsOpen(false);
   showView('reservationsView');
@@ -466,8 +558,15 @@ function locked() {
   recoveryKey = null;
   data = [];
   contacts = [];
+  selectedContacts.clear();
+  $('contactSearch').value = '';
+  $('contactFrom').value = '';
+  $('contactTo').value = '';
   notifications = [];
   activity = [];
+  storeLogo = '';
+  applyStoreLogo();
+  $('storeLogoStatus').textContent = '';
   seller = '';
   $('activityList').textContent = '';
   $('loginBackup').value = '';
@@ -501,11 +600,14 @@ $('signupRecoveryDialog').addEventListener('close', () => {
 function useVault(vault) {
   data = vault.result;
   contacts = vault.contacts;
+  selectedContacts.clear();
   notifications = vault.notifications;
   activity = vault.activity;
   key = vault.k;
   salt = vault.s;
   recoveryKey = vault.recoveryKey;
+  storeLogo = safeStoreLogo(vault.storeLogo);
+  applyStoreLogo();
 }
 
 async function restoreBackup(vault, actor) {
@@ -516,7 +618,7 @@ async function restoreBackup(vault, actor) {
     activity: [...vault.activity, activityItem('Copia de seguridad importada', '', actor)],
   };
   const raw = await seal({
-    records: restored.result, contacts: restored.contacts, notifications: restored.notifications, activity: restored.activity,
+    records: restored.result, contacts: restored.contacts, notifications: restored.notifications, activity: restored.activity, storeLogo: restored.storeLogo,
   }, restored.k, restored.s, restored.recoveryKey);
   localStorage.setItem(storageKey, raw);
   useVault(restored);
@@ -577,12 +679,15 @@ $('authForm').onsubmit = async event => {
   }
 };
 
-const backupDate = new Intl.DateTimeFormat('es-CO', {
+const colombiaDateFormat = new Intl.DateTimeFormat('es-CO', {
   timeZone: 'America/Bogota', year: 'numeric', month: '2-digit', day: '2-digit',
 });
-function backupFilename(date = new Date()) {
-  const parts = Object.fromEntries(backupDate.formatToParts(date).map(({type, value}) => [type, value]));
-  return parts.year + '-' + parts.month + '-' + parts.day + '-separados-copia-cifrada.json';
+function colombiaDate(date = new Date()) {
+  const parts = Object.fromEntries(colombiaDateFormat.formatToParts(date).map(({type, value}) => [type, value]));
+  return parts.year + '-' + parts.month + '-' + parts.day;
+}
+function backupFilename() {
+  return colombiaDate() + '-separados-copia-cifrada.json';
 }
 $('lock').onclick = async () => {
   const button = $('lock');
@@ -820,7 +925,7 @@ $('editForm').onsubmit = async event => {
 
   const previous = data;
   const previousContacts = contacts;
-  contacts = contactsWithReservations(contacts, [row]);
+  contacts = contactsWithReservations(contacts, [row], colombiaDate());
   data = old ? data.map(record => record === old ? row : record) : [...data, row];
   const submit = event.currentTarget.querySelector('button[type="submit"], .actions button:not([type])');
   submit.disabled = true;
@@ -838,6 +943,95 @@ $('editForm').onsubmit = async event => {
   render();
   if (contacts !== previousContacts) renderContacts();
 };
+let nonPickupId = null;
+let recordedEvidence = [];
+let manualEvidence = [];
+
+function reservationNotifications(record) {
+  return notifications.filter(entry => {
+    if (entry.reservationId) return entry.reservationId === record.id;
+    return entry.description === record.description && entry.due === record.due &&
+      contactKey(entry.client, entry.phone) === contactKey(record.client, record.phone);
+  }).map(entry => ({date: entry.sentAt, channel: entry.channel, seller: entry.seller}));
+}
+
+function evidenceHTML(items) {
+  if (!items.length) return '<p class="detail-empty">Sin notificaciones registradas.</p>';
+  return '<ul class="detail-history">' + [...items].sort((a, b) => a.date.localeCompare(b.date)).map(item => {
+    const date = item.date.includes('T') ? notificationDate.format(new Date(item.date)) : item.date.split('-').reverse().join('/');
+    return '<li><div><strong>' + escapeHTML(item.channel) + '</strong><time>' + escapeHTML(date) +
+      '</time></div><small>' + escapeHTML([item.note, item.seller].filter(Boolean).join(' · ')) + '</small></li>';
+  }).join('') + '</ul>';
+}
+
+function openNonPickup(record) {
+  if (!canMarkNonPickup(record)) return;
+  nonPickupId = record.id;
+  recordedEvidence = reservationNotifications(record);
+  manualEvidence = [];
+  $('nonPickupForm').reset();
+  $('nonPickupCustomer').textContent = reservationLabel(record);
+  $('nonPickupDate').max = colombiaDate();
+  $('nonPickupError').textContent = '';
+  $('nonPickupNotifications').innerHTML = evidenceHTML(recordedEvidence);
+  $('nonPickupDialog').showModal();
+}
+
+function addNonPickupEvidence(required) {
+  const date = $('nonPickupDate').value;
+  const note = $('nonPickupNote').value.trim();
+  if (!required && !date && !note) return true;
+  if (!date || date > colombiaDate() || !note) {
+    $('nonPickupError').textContent = 'Ingresa la fecha y el detalle de la evidencia. Usa una fecha de hoy o anterior.';
+    return false;
+  }
+  manualEvidence.push({date, note, channel: $('nonPickupChannel').value, seller});
+  $('nonPickupDate').value = '';
+  $('nonPickupNote').value = '';
+  $('nonPickupNotifications').innerHTML = evidenceHTML([...recordedEvidence, ...manualEvidence]);
+  return true;
+}
+
+$('addNonPickupEvidence').onclick = () => {
+  $('nonPickupError').textContent = '';
+  addNonPickupEvidence(true);
+};
+
+$('nonPickupForm').onsubmit = async event => {
+  event.preventDefault();
+  const button = $('saveNonPickup');
+  if (button.disabled) return;
+  const record = data.find(item => item.id === nonPickupId);
+  const comment = $('nonPickupComment').value.trim();
+  if (!record || !canMarkNonPickup(record) || !comment) {
+    $('nonPickupError').textContent = 'El separado debe estar vencido y tener un comentario.';
+    return;
+  }
+  $('nonPickupError').textContent = '';
+  if (!addNonPickupEvidence(false)) return;
+
+  const previous = data;
+  const nonPickup = {
+    date: new Date().toISOString(), seller, comment,
+    evidence: [...reservationNotifications(record), ...manualEvidence],
+  };
+  data = data.map(item => item === record ? {...item, nonPickup} : item);
+  button.disabled = true;
+  try {
+    await save('Separado anulado por falta de retiro', reservationLabel(record));
+  } catch {
+    data = previous;
+    $('nonPickupError').textContent = 'No se pudo anular el separado. Inténtalo de nuevo.';
+    return;
+  } finally {
+    button.disabled = false;
+  }
+  $('nonPickupDialog').close();
+  $('historyState').value = 'nonPickup';
+  render();
+  showView('historyView');
+};
+
 function openReservationDetail(record) {
   const pending = balance(record);
   const payments = record.payments;
@@ -874,7 +1068,7 @@ function openReservationDetail(record) {
   $('detailContent').innerHTML =
     '<div class="detail-summary">' + metric('Total separado', record.total) +
     metric('Total abonado (' + payments.length + ')', record.total - pending) +
-    metric('Saldo pendiente', pending, 'detail-pending') + '</div>' +
+    metric(record.nonPickup ? 'Saldo al anular' : 'Saldo pendiente', pending, 'detail-pending') + '</div>' +
     '<div class="detail-grid"><section><h3>Prendas separadas</h3>' +
     '<div class="table-scroll" tabindex="0" role="region" aria-label="Prendas separadas"><table class="detail-table mobile-table" role="table">' +
     '<thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Prenda</th><th role="columnheader" scope="col" class="amount">Cantidad</th>' +
@@ -885,7 +1079,10 @@ function openReservationDetail(record) {
     '</section><section><h3>Historial de excepciones</h3>' +
     (extensionItems ? '<ul class="detail-history">' + extensionItems + '</ul>' :
       '<p class="detail-empty">Sin excepciones registradas.</p>') +
-    '</section></div></div>';
+    '</section></div></div>' + (record.nonPickup ?
+      '<section class="non-pickup-detail"><h3>No retirado</h3><p>' + escapeHTML(record.nonPickup.comment) +
+      '</p><p class="field-help">' + escapeHTML([historyDate(record.nonPickup.date), record.nonPickup.seller].filter(Boolean).join(' · ')) +
+      '</p><h3>Evidencias de notificación</h3>' + evidenceHTML(record.nonPickup.evidence || []) + '</section>' : '');
   $('detailDialog').showModal();
 }
 
@@ -910,7 +1107,7 @@ async function removeReservation(record, permanent) {
   render();
 }
 
-async function handleReservationAction(e){const b=e.target.closest('button[data-action]');if(!b)return;const r=data.find(x=>x.id===b.dataset.id);if(!r)return;const action=b.dataset.action;if(action!=='details' && isHistorical(r)!==(action==='purge'))return;switch(action){case 'pay':paymentId=r.id;$('paymentForm').reset();$('paymentInfo').textContent=`${r.client} · Saldo: ${money(balance(r))}`;$('paymentError').textContent='';$('paymentDialog').showModal();break;case 'extend':extensionId=r.id;$('extensionDate').value=addDays(r.due,15);$('extensionDate').min=addDays(r.due,1);$('extensionReason').value='';$('extensionInfo').textContent=`${r.client} · Vencimiento actual: ${r.due}. Se sugieren 15 días más.`;$('extensionError').textContent='';$('extensionDialog').showModal();break;case 'details':openReservationDetail(r);break;case 'reminder':openReminder(r);break;case 'edit':openEditor(r);break;case 'delete':await removeReservation(r,false);break;case 'purge':await removeReservation(r,true);break;} }
+async function handleReservationAction(e){const b=e.target.closest('button[data-action]');if(!b)return;const r=data.find(x=>x.id===b.dataset.id);if(!r)return;const action=b.dataset.action;if(action==='nonPickup'){openNonPickup(r);return;}if(action!=='details' && isHistorical(r)!==(action==='purge'))return;switch(action){case 'pay':paymentId=r.id;$('paymentForm').reset();$('paymentInfo').textContent=`${r.client} · Saldo: ${money(balance(r))}`;$('paymentError').textContent='';$('paymentDialog').showModal();break;case 'extend':extensionId=r.id;$('extensionDate').value=addDays(r.due,15);$('extensionDate').min=addDays(r.due,1);$('extensionReason').value='';$('extensionInfo').textContent=`${r.client} · Vencimiento actual: ${r.due}. Se sugieren 15 días más.`;$('extensionError').textContent='';$('extensionDialog').showModal();break;case 'details':openReservationDetail(r);break;case 'reminder':openReminder(r);break;case 'edit':openEditor(r);break;case 'delete':await removeReservation(r,false);break;case 'purge':await removeReservation(r,true);break;} }
 $('list').onclick = handleReservationAction;
 $('reservationHistory').onclick = handleReservationAction;
 $('extensionForm').onsubmit = async event => {
@@ -974,11 +1171,108 @@ $('export').onclick = async () => {
 };
 $('import').onchange=async e=>{const file=e.target.files[0];if(!file)return;try{if(file.size>5000000)throw Error('La copia es demasiado grande.');const raw=await file.text(),pass=prompt('Contraseña con la que se cifró la copia:');if(pass===null)return;const v=await openVault(raw,pass);if(!confirm('La copia reemplazará todos los datos de este navegador. ¿Continuar?'))return;await restoreBackup(v,seller);render();renderContacts();alert('Copia importada. Se usará la contraseña de la copia.');}catch(err){alert('No se pudo importar. Verifica el archivo y su contraseña.');}finally{e.target.value='';}};
 
-function parseContactsCsv(text){const rows=[];let row=[],field='',quoted=false;text=text.replace(/^\uFEFF/,'');for(let i=0;i<text.length;i++){const c=text[i];if(quoted){if(c==='"'&&text[i+1]==='"'){field+='"';i++;}else if(c==='"')quoted=false;else field+=c;}else if(c==='"')quoted=true;else if(c===','){row.push(field);field='';}else if(c==='\n'||c==='\r'){if(c==='\r'&&text[i+1]==='\n')i++;row.push(field);rows.push(row);row=[];field='';}else field+=c;}if(quoted)throw Error('El CSV tiene comillas sin cerrar.');if(field||row.length){row.push(field);rows.push(row);}if(rows.length<2)throw Error('El archivo no contiene contactos.');const headers=rows.shift().map(x=>x.trim().toLowerCase());const find=(r,names)=>{for(const name of names){const i=headers.indexOf(name);if(i>=0&&r[i]?.trim())return r[i].trim();}return '';};const cols=headers.map((h,i)=>/^(phone|teléfono|telefono)\s*\d*\s*-\s*(value|valor)$/.test(h)||/^(phone|teléfono|telefono)\s*\d*$/.test(h)?i:-1).filter(i=>i>=0);if(!cols.length)throw Error('No se encontraron teléfonos. Exporta en formato CSV de Google.');return rows.map(r=>({name:find(r,['name','nombre'])||[find(r,['first name','given name','nombre de pila']),find(r,['last name','family name','apellidos'])].filter(Boolean).join(' '),phone:cols.map(i=>(r[i]||'').trim()).find(Boolean)||''})).filter(c=>c.name&&c.phone);}
+function validContactDate(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return '';
+  const date = new Date(value + 'T00:00:00Z');
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value ? value : '';
+}
+
+function parseContactsCsv(text){const rows=[];let row=[],field='',quoted=false;text=text.replace(/^\uFEFF/,'');for(let i=0;i<text.length;i++){const c=text[i];if(quoted){if(c==='"'&&text[i+1]==='"'){field+='"';i++;}else if(c==='"')quoted=false;else field+=c;}else if(c==='"')quoted=true;else if(c===','){row.push(field);field='';}else if(c==='\n'||c==='\r'){if(c==='\r'&&text[i+1]==='\n')i++;row.push(field);rows.push(row);row=[];field='';}else field+=c;}if(quoted)throw Error('El CSV tiene comillas sin cerrar.');if(field||row.length){row.push(field);rows.push(row);}if(rows.length<2)throw Error('El archivo no contiene contactos.');const headers=rows.shift().map(x=>x.trim().toLowerCase());const dateIndex=headers.indexOf('fecha de creación');const find=(r,names)=>{for(const name of names){const i=headers.indexOf(name);if(i>=0&&r[i]?.trim())return r[i].trim();}return '';};const cols=headers.map((h,i)=>/^(phone|teléfono|telefono)\s*\d*\s*-\s*(value|valor)$/.test(h)||/^(phone|teléfono|telefono)\s*\d*$/.test(h)?i:-1).filter(i=>i>=0);if(!cols.length)throw Error('No se encontraron teléfonos. Exporta en formato CSV de Google.');return rows.map(r=>({name:find(r,['name','nombre'])||[find(r,['first name','given name','nombre de pila']),find(r,['last name','family name','apellidos'])].filter(Boolean).join(' '),phone:cols.map(i=>(r[i]||'').trim()).find(Boolean)||'',createdOn:dateIndex<0?undefined:validContactDate((r[dateIndex]||'').trim())})).filter(c=>c.name&&c.phone);}
 const contactDisplayName = contact => contact.isClient ? 'Clienta ' + contact.name : contact.name;
-function renderContacts(){const q=$('contactSearch').value.trim().toLocaleLowerCase();const visible=contacts.map((c,i)=>({c,i})).filter(({c})=>`${contactDisplayName(c)} ${c.phone}`.toLocaleLowerCase().includes(q));$('contactsList').innerHTML=visible.length?visible.map(({c,i})=>`<div class="contact-row"><span><b>${escapeHTML(contactDisplayName(c))}</b> · ${escapeHTML(c.phone)} <span class="tag ${c.socialSentAt?"social-sent":"social-pending"}">${c.socialSentAt?"Mensaje de redes marcado como enviado":"Envío sin confirmar"}</span></span><span class="buttons">${socialInvitationLink(c.name,c.phone)}<button class="secondary" data-social-status="${i}" type="button">${c.socialSentAt?"Desmarcar enviado":"Marcar como enviado"}</button></span></div>`).join(''):'<p>No hay contactos que mostrar.</p>';$('contactsStatus').textContent=`${contacts.length} contacto(s) guardados.`;}
-$('contactSearch').oninput=renderContacts;
-$('contactsImport').onchange=async e=>{const file=e.target.files[0];if(!file)return;try{if(file.size>5000000)throw Error('El archivo supera 5 MB.');const imported=parseContactsCsv(await file.text());const known=new Set(contacts.map(c=>c.name.toLocaleLowerCase()+'|'+(phoneKey(c.phone)||c.phone)));let count=0;for(const c of imported){const id=c.name.toLocaleLowerCase()+'|'+(phoneKey(c.phone)||c.phone);if(!known.has(id)){contacts.push({...c,createdBy:seller});known.add(id);count++;}}await save('Contactos importados',String(count));renderContacts();$('contactsStatus').textContent=`Se importaron ${count} contacto(s). Total: ${contacts.length}.`;}catch(err){$('contactsStatus').textContent=err.message;}finally{e.target.value='';}};
+function updateContactSelection() {
+  const visibleSelected = visibleContactIndices.filter(index => selectedContacts.has(index)).length;
+  const selectVisible = $('selectVisibleContacts');
+  selectVisible.disabled = visibleContactIndices.length === 0;
+  selectVisible.checked = visibleSelected > 0 && visibleSelected === visibleContactIndices.length;
+  selectVisible.indeterminate = visibleSelected > 0 && visibleSelected < visibleContactIndices.length;
+  $('contactsExport').disabled = selectedContacts.size === 0 || exportingContacts;
+  $('clearContactSelection').disabled = selectedContacts.size === 0;
+  const outside = selectedContacts.size - visibleSelected;
+  $('contactSelectionCount').textContent = selectedContacts.size + ' seleccionados' +
+    (outside ? ' · ' + outside + ' fuera del filtro' : '');
+}
+
+function renderContacts() {
+  const query = $('contactSearch').value.trim().toLocaleLowerCase();
+  const from = $('contactFrom').value;
+  const to = $('contactTo').value;
+  const invalidRange = from && to && from > to;
+  const visible = invalidRange ? [] : contacts.map((contact, index) => ({contact, index}))
+    .filter(({contact}) => {
+      const matchesSearch = (contactDisplayName(contact) + ' ' + contact.phone).toLocaleLowerCase().includes(query);
+      return matchesSearch && (!from || (contact.createdOn && contact.createdOn >= from)) &&
+        (!to || (contact.createdOn && contact.createdOn <= to));
+    }).sort((a, b) => (b.contact.createdOn || '').localeCompare(a.contact.createdOn || ''));
+  visibleContactIndices = visible.map(({index}) => index);
+  $('contactsList').innerHTML = visible.map(({contact, index}) => {
+    const name = escapeHTML(contactDisplayName(contact));
+    const phone = escapeHTML(contact.phone);
+    const date = contact.createdOn
+      ? '<time datetime="' + escapeHTML(contact.createdOn) + '">' + escapeHTML(contact.createdOn.split('-').reverse().join('/')) + '</time>'
+      : 'Sin fecha de creación';
+    const sent = Boolean(contact.socialSentAt);
+    return '<div class="contact-row"><label class="contact-choice"><input type="checkbox" data-select-contact="' + index +
+      '" aria-label="Seleccionar a ' + name + '"' + (selectedContacts.has(index) ? ' checked' : '') + '>' +
+      '<span><b>' + name + '</b> · ' + phone + '<small class="contact-created">' + date + '</small>' +
+      '<span class="tag ' + (sent ? 'social-sent">Mensaje de redes marcado como enviado' : 'social-pending">Envío sin confirmar') +
+      '</span></span></label><span class="buttons">' + socialInvitationLink(contact.name, contact.phone) +
+      '<button class="secondary" data-social-status="' + index + '" type="button">' +
+      (sent ? 'Desmarcar enviado' : 'Marcar como enviado') + '</button></span></div>';
+  }).join('') || '<p>No hay contactos que mostrar.</p>';
+  $('contactsStatus').textContent = invalidRange ? 'La fecha Desde debe ser anterior o igual a Hasta.' :
+    visible.length + ' de ' + contacts.length + ' contactos';
+  updateContactSelection();
+}
+
+for (const id of ['contactSearch', 'contactFrom', 'contactTo']) $(id).oninput = renderContacts;
+$('selectVisibleContacts').onchange = event => {
+  for (const index of visibleContactIndices) {
+    if (event.target.checked) selectedContacts.add(index);
+    else selectedContacts.delete(index);
+  }
+  renderContacts();
+};
+$('clearContactSelection').onclick = () => {
+  selectedContacts.clear();
+  renderContacts();
+};
+$('contactsList').onchange = event => {
+  if (!event.target.matches('[data-select-contact]')) return;
+  const index = Number(event.target.dataset.selectContact);
+  if (event.target.checked) selectedContacts.add(index);
+  else selectedContacts.delete(index);
+  updateContactSelection();
+};
+
+$('contactsImport').onchange = async event => {
+  const input = event.target;
+  const file = input.files[0];
+  if (!file) return;
+  let previous, updated;
+  try {
+    if (file.size > 5000000) throw Error('El archivo supera 5 MB.');
+    const imported = parseContactsCsv(await file.text());
+    const known = new Set(contacts.map(contact => contactKey(contact.name, contact.phone)));
+    const today = colombiaDate();
+    const added = imported.filter(contact => {
+      const id = contactKey(contact.name, contact.phone);
+      if (known.has(id)) return false;
+      known.add(id);
+      return true;
+    }).map(contact => ({...contact, createdOn: contact.createdOn ?? today, createdBy: seller}));
+    previous = contacts;
+    updated = [...contacts, ...added];
+    contacts = updated;
+    await save('Contactos importados', String(added.length));
+    renderContacts();
+    $('contactsStatus').textContent = 'Se importaron ' + added.length + ' contactos.';
+  } catch (err) {
+    if (updated && contacts === updated) contacts = previous;
+    $('contactsStatus').textContent = err.message;
+  } finally {
+    input.value = '';
+  }
+};
 $('contactsList').onclick=async e=>{const statusButton=e.target.closest('[data-social-status]');if(statusButton){const c=contacts[Number(statusButton.dataset.socialStatus)];if(!c)return;if(c.socialSentAt){if(!confirm('¿Quitar la marca de mensaje enviado?'))return;delete c.socialSentAt;delete c.socialSentBy;}else{if(!confirm('¿Confirmas que ya enviaste el mensaje de redes a '+c.name+'?'))return;c.socialSentAt=new Date().toISOString();c.socialSentBy=seller;}await save(c.socialSentAt?'Invitación a redes confirmada':'Marca de invitación retirada',c.name);renderContacts();}};
 
 document.querySelectorAll('[data-password]').forEach(button=>button.addEventListener('click',()=>{const input=$(button.dataset.password),show=input.type==='password';input.type=show?'text':'password';button.setAttribute('aria-pressed',String(show));button.setAttribute('aria-label',(show?'Ocultar':'Mostrar')+' '+(button.dataset.passwordLabel||(input.id==='passwordConfirm'?'contraseña de confirmación':'contraseña')));}));
@@ -993,7 +1287,7 @@ function markRecoverError(id,errorId,message){$(id).setAttribute('aria-invalid',
 for(const id of ['recoverCode','recoverPasswordConfirm'])$(id).addEventListener('input',()=>{$(id).removeAttribute('aria-invalid');$(id==='recoverCode'?'recoverCodeError':'recoverPasswordError').textContent='';});
 $('recoverOpen').onclick=()=>{$('recoverForm').reset();$('recoverSeller').value=$('sellerName').value;clearRecoverErrors();$('recoverDialog').showModal();};
 $('recoverDialog').addEventListener('close',()=>{$('recoverForm').reset();clearRecoverErrors();$('recoverDialog').querySelectorAll('[data-password]').forEach(button=>{const input=$(button.dataset.password);input.type='password';button.setAttribute('aria-pressed','false');button.setAttribute('aria-label','Mostrar '+button.dataset.passwordLabel);});});
-$('recoverForm').onsubmit=async e=>{e.preventDefault();clearRecoverErrors();try{const name=$('recoverSeller').value.trim();if(!name){$('recoverSeller').focus();throw Error('Escribe el nombre del vendedor o vendedora.');}const pass=$('recoverPassword').value;if(pass!==$('recoverPasswordConfirm').value){markRecoverError('recoverPasswordConfirm','recoverPasswordError','Las contraseñas no coinciden.');return;}const code=normalizeRecoveryCode($('recoverCode').value);if(!/^[0-9A-F]{64}$/.test(code)){markRecoverError('recoverCode','recoverCodeError','El código de recuperación debe tener 64 caracteres: números del 0 al 9 y letras de la A a la F.');return;}const file=$('recoverFile').files[0]||$('loginBackup').files[0];if(file&&file.size>5000000)throw Error('La copia supera 5 MB.');const raw=file?await file.text():localStorage.getItem(storageKey);if(!raw)throw Error('No hay datos en este navegador. Selecciona una copia.');const vault=JSON.parse(raw);if(!vault.recovery)throw Error('Esta copia no tiene recuperación activada. Necesitas su contraseña original.');const rk=await crypto.subtle.importKey('raw',new Uint8Array(code.match(/../g).map(x=>parseInt(x,16))),'AES-GCM',true,['encrypt','decrypt']);const plaintext=await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes(vault.recovery.iv)},rk,bytes(vault.recovery.ciphertext));const result=JSON.parse(dec.decode(plaintext));if(!result||!Array.isArray(result.records)||!Array.isArray(result.contacts))throw Error('La copia no contiene datos válidos.');if(file&&localStorage.getItem(storageKey)&&!confirm('La copia recuperada reemplazará los datos de este navegador. ¿Continuar?'))return;const nextSalt=crypto.getRandomValues(new Uint8Array(16)),nextKey=await derive(pass,nextSalt);await saveQueue;const recoveredActivity=[...(Array.isArray(result.activity)?result.activity:[]),activityItem('Acceso recuperado','',name)];const recoveredContacts=contactsWithReservations(result.contacts,result.records);const newVault=await seal({...result,contacts:recoveredContacts,activity:recoveredActivity},nextKey,nextSalt,rk);localStorage.setItem(storageKey,newVault);data=result.records;contacts=recoveredContacts;notifications=Array.isArray(result.notifications)?result.notifications:[];activity=recoveredActivity;seller=name;salt=nextSalt;key=nextKey;recoveryKey=rk;$('loginBackup').value='';$('authForm').reset();$('recoverDialog').close();$('auth').hidden=true;$('app').hidden=false;$('lock').hidden=false;render();renderContacts();$('recoveryStatus').textContent='Acceso recuperado. Guarda una copia actualizada al salir.';}catch(err){$('recoverError').textContent=err.name==='OperationError'?'Código incorrecto o copia dañada.':err.message;}};
+$('recoverForm').onsubmit=async e=>{e.preventDefault();clearRecoverErrors();try{const name=$('recoverSeller').value.trim();if(!name){$('recoverSeller').focus();throw Error('Escribe el nombre del vendedor o vendedora.');}const pass=$('recoverPassword').value;if(pass!==$('recoverPasswordConfirm').value){markRecoverError('recoverPasswordConfirm','recoverPasswordError','Las contraseñas no coinciden.');return;}const code=normalizeRecoveryCode($('recoverCode').value);if(!/^[0-9A-F]{64}$/.test(code)){markRecoverError('recoverCode','recoverCodeError','El código de recuperación debe tener 64 caracteres: números del 0 al 9 y letras de la A a la F.');return;}const file=$('recoverFile').files[0]||$('loginBackup').files[0];if(file&&file.size>5000000)throw Error('La copia supera 5 MB.');const raw=file?await file.text():localStorage.getItem(storageKey);if(!raw)throw Error('No hay datos en este navegador. Selecciona una copia.');const vault=JSON.parse(raw);if(!vault.recovery)throw Error('Esta copia no tiene recuperación activada. Necesitas su contraseña original.');const rk=await crypto.subtle.importKey('raw',new Uint8Array(code.match(/../g).map(x=>parseInt(x,16))),'AES-GCM',true,['encrypt','decrypt']);const plaintext=await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes(vault.recovery.iv)},rk,bytes(vault.recovery.ciphertext));const result=JSON.parse(dec.decode(plaintext));if(!result||!Array.isArray(result.records)||!Array.isArray(result.contacts))throw Error('La copia no contiene datos válidos.');if(file&&localStorage.getItem(storageKey)&&!confirm('La copia recuperada reemplazará los datos de este navegador. ¿Continuar?'))return;const nextSalt=crypto.getRandomValues(new Uint8Array(16)),nextKey=await derive(pass,nextSalt);await saveQueue;const recoveredActivity=[...(Array.isArray(result.activity)?result.activity:[]),activityItem('Acceso recuperado','',name)];const recoveredContacts=contactsWithReservations(result.contacts,result.records);const newVault=await seal({...result,contacts:recoveredContacts,activity:recoveredActivity},nextKey,nextSalt,rk);localStorage.setItem(storageKey,newVault);data=result.records;contacts=recoveredContacts;selectedContacts.clear();notifications=Array.isArray(result.notifications)?result.notifications:[];activity=recoveredActivity;storeLogo=safeStoreLogo(result.storeLogo);applyStoreLogo();seller=name;salt=nextSalt;key=nextKey;recoveryKey=rk;$('loginBackup').value='';$('authForm').reset();$('recoverDialog').close();$('auth').hidden=true;$('app').hidden=false;$('lock').hidden=false;render();renderContacts();$('recoveryStatus').textContent='Acceso recuperado. Guarda una copia actualizada al salir.';}catch(err){$('recoverError').textContent=err.name==='OperationError'?'Código incorrecto o copia dañada.':err.message;}};
 
 locked();
 
