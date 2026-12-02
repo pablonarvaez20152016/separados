@@ -219,7 +219,8 @@ function reservationRows(records, historical = false) {
       'viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
       '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg></button>';
     const nonPickupAction = canMarkNonPickup(record) ? action('nonPickup', 'Marcar como no retirado') : '';
-    const actions = historical ? nonPickupAction + action('purge', 'Eliminar definitivamente') : [
+    const thankYou = historical && historyState(record) === 'withdrawn' ? purchaseThankYouLink(record) : '';
+    const actions = historical ? thankYou + nonPickupAction + action('purge', 'Eliminar definitivamente') : [
       action('reminder', remaining(record.due) < 0 ? 'Notificar vencimiento' : 'Enviar recordatorio'),
       action('extend', 'Extender por excepción'),
       socialInvitationLink(record.client, record.phone),
@@ -344,13 +345,25 @@ function whatsappLink(phone, message) {
   return 'https://wa.me/' + phone.replace(/^\+/, '') + '?text=' + encodeURIComponent(message);
 }
 
-function socialInvitationLink(name, phone) {
-  const message = 'Hola ' + name + ', te invitamos a seguir a Koquetas Boutique en nuestras redes: ' +
-    'TikTok https://www.tiktok.com/@koquetas_boutique4 e Instagram https://www.instagram.com/koquetas_boutique_/ ¡Te esperamos!';
+const storeTikTok = 'https://www.tiktok.com/@koquetas_boutique4';
+
+function whatsappMessageLink(phone, message, label) {
   const link = whatsappLink(phoneKey(phone), message);
   if (!link) return '<span class="field-help">Revisa el indicativo de WhatsApp</span>';
   return '<a class="secondary social-link" href="' + escapeHTML(link) +
-    '" target="_blank" rel="noopener noreferrer">Invitar a redes</a>';
+    '" target="_blank" rel="noopener noreferrer">' + label + '</a>';
+}
+
+function socialInvitationLink(name, phone) {
+  const message = 'Hola ' + name + ', te invitamos a seguir a Koquetas Boutique en nuestras redes: ' +
+    'TikTok ' + storeTikTok + ' e Instagram https://www.instagram.com/koquetas_boutique_/ ¡Te esperamos!';
+  return whatsappMessageLink(phone, message, 'Invitar a redes');
+}
+
+function purchaseThankYouLink(record) {
+  const message = '💖✨ ¡Gracias por tu compra, ' + record.client + '! Esperamos que disfrutes tus prendas. ' +
+    'Síguenos en TikTok para ver nuestras novedades: ' + storeTikTok + '\n¡Te esperamos en Koquetas Boutique! ✨💖';
+  return whatsappMessageLink(record.phone, message, 'Agradecer compra');
 }
 
 function contactKey(name, phone) {
