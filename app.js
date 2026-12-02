@@ -178,6 +178,21 @@ confirmWhatsApp.onclick = async () => {
 const isHistorical = record => Boolean(record.deletedAt || record.nonPickup) || balance(record) === 0;
 const historicalDate = record => record.deletedAt || record.nonPickup?.date || record.payments.at(-1)?.date || record.createdDate || record.due;
 const canMarkNonPickup = record => !record.deletedAt && !record.nonPickup && remaining(record.due) < 0;
+let balanceVisible = false;
+const balanceToggle = $('toggleBalance');
+
+function renderBalance(active) {
+  $('balance').textContent = balanceVisible ? money(active.reduce((sum, record) => sum + balance(record), 0)) : '****';
+  const label = balanceVisible ? 'Ocultar saldo acumulado' : 'Mostrar saldo acumulado';
+  balanceToggle.setAttribute('aria-pressed', String(balanceVisible));
+  balanceToggle.setAttribute('aria-label', label);
+  balanceToggle.title = label;
+}
+
+balanceToggle.onclick = () => {
+  balanceVisible = !balanceVisible;
+  renderBalance(data.filter(record => !isHistorical(record)));
+};
 
 function historyState(record) {
   if (record.deletedAt) return 'deleted';
@@ -191,7 +206,7 @@ function render() {
   const alertDays = Number($('days').value);
   $('activeCount').textContent = active.length;
   $('dueCount').textContent = active.filter(record => remaining(record.due) <= alertDays).length;
-  $('balance').textContent = money(active.reduce((sum, record) => sum + balance(record), 0));
+  renderBalance(active);
   const query = $('search').value.trim().toLocaleLowerCase();
   const rows = active.filter(record => (
     [record.client, record.phone, record.description, record.brand].join(' ').toLocaleLowerCase().includes(query)
@@ -562,6 +577,8 @@ $('storeLogoFile').onchange = async event => {
 $('resetStoreLogo').onclick = () => changeStoreLogo();
 
 function locked() {
+  balanceVisible = false;
+  renderBalance([]);
   setSettingsOpen(false);
   showView('reservationsView');
   $('authForm').reset();
@@ -1215,7 +1232,7 @@ function renderContacts() {
       const matchesSearch = (contactDisplayName(contact) + ' ' + contact.phone).toLocaleLowerCase().includes(query);
       return matchesSearch && (!from || (contact.createdOn && contact.createdOn >= from)) &&
         (!to || (contact.createdOn && contact.createdOn <= to));
-    }).sort((a, b) => (b.contact.createdOn || '').localeCompare(a.contact.createdOn || ''));
+    }).sort((a, b) => (b.contact.createdOn || '').localeCompare(a.contact.createdOn || '') || b.index - a.index);
   visibleContactIndices = visible.map(({index}) => index);
   $('contactsList').innerHTML = visible.map(({contact, index}) => {
     const name = escapeHTML(contactDisplayName(contact));
@@ -1224,20 +1241,59 @@ function renderContacts() {
       ? '<time datetime="' + escapeHTML(contact.createdOn) + '">' + escapeHTML(contact.createdOn.split('-').reverse().join('/')) + '</time>'
       : 'Sin fecha de creación';
     const sent = Boolean(contact.socialSentAt);
-    return '<div class="contact-row"><label class="contact-choice"><input type="checkbox" data-select-contact="' + index +
+    return '<tr role="row"><th scope="row" role="rowheader"><label class="contact-choice"><input type="checkbox" data-select-contact="' + index +
       '" aria-label="Seleccionar a ' + name + '"' + (selectedContacts.has(index) ? ' checked' : '') + '>' +
-      '<span><b>' + name + '</b> · ' + phone + '<small class="contact-created">' + date + '</small>' +
-      '<span class="tag ' + (sent ? 'social-sent">Mensaje de redes marcado como enviado' : 'social-pending">Envío sin confirmar') +
-      '</span></span></label><span class="buttons">' + socialInvitationLink(contact.name, contact.phone) +
+      '<span><b>' + name + '</b> · ' + phone + '</span></label></th>' +
+      tableCell('Fecha de creación', date) + tableCell('Invitación a redes',
+        '<span class="tag ' + (sent ? 'social-sent">Enviada' : 'social-pending">Sin confirmar') + '</span>') +
+      tableCell('Acciones', '<div class="buttons">' + socialInvitationLink(contact.name, contact.phone) +
       '<button class="secondary" data-social-status="' + index + '" type="button">' +
-      (sent ? 'Desmarcar enviado' : 'Marcar como enviado') + '</button></span></div>';
-  }).join('') || '<p>No hay contactos que mostrar.</p>';
+      (sent ? 'Desmarcar enviado' : 'Marcar como enviada') + '</button></div>', 'contact-actions') + '</tr>';
+  }).join('') || emptyTableRow(4, 'No hay contactos que mostrar.');
   $('contactsStatus').textContent = invalidRange ? 'La fecha Desde debe ser anterior o igual a Hasta.' :
     visible.length + ' de ' + contacts.length + ' contactos';
   updateContactSelection();
 }
 
 for (const id of ['contactSearch', 'contactFrom', 'contactTo']) $(id).oninput = renderContacts;
+$('newContact').onclick = () => {
+  $('newContactForm').reset();
+  $('newContactError').textContent = '';
+  $('newContactDialog').showModal();
+};
+$('newContactForm').onsubmit = async event => {
+  event.preventDefault();
+  const button = $('saveContact');
+  if (button.disabled) return;
+  const error = $('newContactError');
+  const name = $('newContactName').value.trim();
+  const phone = phoneKey($('newContactPhone').value);
+  if (!name || !whatsappLink(phone, '')) {
+    error.textContent = 'Ingresa un nombre y un teléfono válido para WhatsApp.';
+    $(name ? 'newContactPhone' : 'newContactName').focus();
+    return;
+  }
+  const identity = contactKey(name, phone);
+  if (contacts.some(contact => contactKey(contact.name, contact.phone) === identity)) {
+    error.textContent = 'Este contacto ya existe.';
+    return;
+  }
+  const previous = contacts;
+  contacts = [...contacts, {name, phone, createdOn: colombiaDate(), createdBy: seller}];
+  button.disabled = true;
+  try {
+    await save('Contacto agregado', name);
+  } catch {
+    contacts = previous;
+    error.textContent = 'No se pudo guardar el contacto.';
+    return;
+  } finally {
+    button.disabled = false;
+  }
+  $('newContactDialog').close();
+  for (const id of ['contactSearch', 'contactFrom', 'contactTo']) $(id).value = '';
+  renderContacts();
+};
 $('selectVisibleContacts').onchange = event => {
   for (const index of visibleContactIndices) {
     if (event.target.checked) selectedContacts.add(index);
