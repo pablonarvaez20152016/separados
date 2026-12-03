@@ -595,3 +595,10 @@ textarea.reminder-message:focus { outline: 2px solid var(--brand); outline-offse
 .delete-reservation-dialog .actions { flex-wrap: wrap; gap: 8px; margin-top: 24px; }
 .danger-button { background: #c52d42; color: white; }
 .danger-button:disabled { opacity: .6; cursor: wait; }
+
+/* Historical footer actions need more room than a single icon column. */
+.reservation-menu:has(.reservation-menu-footer) { min-width: min(220px, calc(100vw - 16px)); }
+.reservation-menu-footer :is(a, button) { display: inline-flex; justify-content: center; align-items: center; max-width: 100%; padding: 8px 10px; white-space: normal; overflow-wrap: anywhere; text-align: center; }
+
+#activityList td[data-label="Fecha"] { white-space: nowrap; overflow-wrap: normal; }
+@media (max-width: 767px) { #activityList td[data-label="Fecha"] { grid-column: 1 / -1; } }
