@@ -502,3 +502,88 @@ body:has(dialog[open]) { overflow: hidden; }
   .summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .summary .card:last-child { grid-column: 1 / -1; }
 }
+
+
+/* Compact editor: preserve readable controls and space for validation. */
+#editor { padding: 16px 18px; max-height: calc(100dvh - 24px); }
+#editor .editor-heading { align-items: center; gap: 8px; }
+#editor .editor-heading h2 { margin: 0; font-size: 1.2rem; }
+#editor label { min-width: 0; margin: 6px 0; font-size: .82rem; }
+#editor input { min-width: 0; margin-top: 3px; padding: 7px 9px; }
+#editor .editor-client { gap: 8px; }
+#editor .garment-fieldset { margin: 4px 0; padding: 6px 10px 8px; }
+#editor .garment-entry { gap: 6px; margin-bottom: 6px; }
+#editor .garment-entry label { margin: 0; }
+#editor .garment-table :is(th, td) { padding: 5px 6px; }
+#editor .garment-total { margin-top: 6px; }
+#editor .editor-payment { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+#editor .actions { margin-top: 10px; gap: 8px; }
+#editor .actions button { padding: 9px 14px; }
+#editor :is(.field-help, .field-error, #editError) { margin: 4px 0; }
+#editor :is(.field-error, #editError):empty { display: none; }
+#editor .garment-fieldset .table-scroll { max-height: 24dvh; overflow: auto; }
+@media (max-width: 767px) {
+  #editor { padding: 12px 12px max(12px, env(safe-area-inset-bottom)); max-height: 100dvh; }
+  #editor .editor-payment { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 8px; }
+  #editor .editor-payment label:last-child { grid-column: 1 / -1; }
+  #editor .garment-entry { grid-template-columns: repeat(2, minmax(0, 1fr)) 44px; }
+  #editor .garment-entry label:first-child { grid-column: 1 / -1; }
+  #editor .garment-entry label:nth-child(2) { grid-column: 1; }
+  #editor .garment-entry label:nth-child(3) { grid-column: 2 / -1; }
+  #editor input { font-size: 16px; }
+  #editor .actions { padding-bottom: 0; }
+}
+
+
+/* Detached from the table so opening actions never changes row height. */
+.quick-actions { flex-wrap: nowrap; white-space: nowrap; }
+.quick-actions .more-actions { gap: 6px; }
+.more-actions[aria-expanded="true"] { background: var(--brand-soft); color: var(--brand-strong); }
+.more-actions > span { font-size: 1.15rem; line-height: 1; }
+.reservation-menu {
+  position: fixed;
+  z-index: 20;
+  width: min(calc(var(--menu-columns, 4) * 78px + 16px), calc(100vw - 16px));
+  padding: 8px;
+  border: 1px solid rgba(190, 24, 93, .09);
+  border-radius: 14px;
+  background: rgb(255 255 255 / .88);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 12px 40px rgb(39 17 28 / .16), 0 2px 8px rgb(39 17 28 / .05);
+}
+.reservation-menu[hidden] { display: none; }
+.reservation-menu-grid { display: grid; grid-template-columns: repeat(var(--menu-columns, 4), minmax(0, 1fr)); gap: 4px; }
+.reservation-menu-option { position: relative; min-width: 0; border-radius: 12px; }
+.reservation-menu-option button {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  min-height: 66px;
+  padding: 7px 2px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--brand-strong);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 650;
+  transition: background 150ms ease, color 150ms ease;
+}
+.reservation-menu-option .destructive { color: #c52d42; }
+.reservation-menu-option button:hover:not(:disabled) { filter: none; background: var(--surface-muted); }
+.reservation-menu-option .destructive:hover:not(:disabled) { background: #fff0f1; }
+.reservation-menu-option button:disabled { color: #777580; opacity: .5; cursor: default; }
+.reservation-menu-option:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { .reservation-menu-option button { transition: none; } }
+
+.reservation-menu-footer { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--border); text-align: center; }
+.reservation-menu-footer :is(a, button) { font-size: 13px; background: transparent; }
+
+textarea.reminder-message { display: block; width: 100%; min-height: 160px; margin: 6px 0 16px; font: inherit; line-height: 1.5; resize: vertical; }
+textarea.reminder-message:focus { outline: 2px solid var(--brand); outline-offset: 2px; }
+#reminderWhatsApp[aria-disabled="true"] { opacity: .5; cursor: default; }
+@media (max-width: 767px) { textarea.reminder-message { font-size: 16px; } }

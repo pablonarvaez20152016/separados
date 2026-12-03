@@ -129,19 +129,44 @@ function openReminder(record) {
   pendingReminder = record;
   $('reminderTitle').textContent = expired ? 'Notificar separado vencido' : 'Enviar recordatorio';
   $('reminderTo').textContent = record.client + ' · ' + phone;
-  $('reminderMessage').textContent = message;
+  $('reminderMessage').value = message;
   $('reminderWhatsApp').href = link;
   $('reminderStatus').textContent = '';
+  updateReminderLink();
   $('reminderDialog').showModal();
 }
 
 const whatsappConfirmation = $('whatsappConfirmation');
 const confirmWhatsApp = $('confirmWhatsApp');
-$('reminderWhatsApp').addEventListener('click', () => {
-  if (!pendingReminder) return;
-  $('whatsappConfirmationClient').textContent = pendingReminder.client;
+let pendingNotificationConfirmation = null;
+function confirmNotification(name, onConfirm) {
+  pendingNotificationConfirmation = onConfirm;
+  $('whatsappConfirmationClient').textContent = name;
   $('whatsappConfirmationError').textContent = '';
-  whatsappConfirmation.showModal();
+  confirmWhatsApp.textContent = 'Marcar como notificado';
+  if (!whatsappConfirmation.open) whatsappConfirmation.showModal();
+}
+whatsappConfirmation.addEventListener('close', () => { pendingNotificationConfirmation = null; });
+function updateReminderLink() {
+  const message = $('reminderMessage').value.trim();
+  const link = pendingReminder && message ? whatsappLink(phoneKey(pendingReminder.phone), message) : '';
+  if (link) $('reminderWhatsApp').href = link;
+  else $('reminderWhatsApp').removeAttribute('href');
+  $('reminderWhatsApp').setAttribute('aria-disabled', String(!link));
+  return Boolean(link);
+}
+$('reminderMessage').addEventListener('input', () => {
+  updateReminderLink();
+  $('reminderStatus').textContent = '';
+});
+$('reminderWhatsApp').addEventListener('click', event => {
+  if (!updateReminderLink()) {
+    event.preventDefault();
+    $('reminderStatus').textContent = 'Escribe un mensaje antes de abrir WhatsApp.';
+    $('reminderMessage').focus();
+    return;
+  }
+  confirmNotification(pendingReminder.client, () => saveReminder('WhatsApp'));
 });
 
 async function saveReminder(channel) {
@@ -163,10 +188,10 @@ async function saveReminder(channel) {
 }
 
 confirmWhatsApp.onclick = async () => {
-  if (!pendingReminder || confirmWhatsApp.disabled) return;
+  if (!pendingNotificationConfirmation || confirmWhatsApp.disabled) return;
   confirmWhatsApp.disabled = true;
   try {
-    await saveReminder('WhatsApp');
+    await pendingNotificationConfirmation();
     whatsappConfirmation.close();
   } catch {
     $('whatsappConfirmationError').textContent = 'No se pudo guardar el envío. Inténtalo de nuevo.';
@@ -201,6 +226,7 @@ function historyState(record) {
 }
 
 function render() {
+  closeReservationMenu();
   const active = data.filter(record => !isHistorical(record));
   renderInsights(active);
   const alertDays = Number($('days').value);
@@ -224,29 +250,16 @@ function reservationRows(records, historical = false) {
   return records.map(record => {
     const [label, cls] = record.deletedAt ? ['Eliminado', 'late'] : record.nonPickup ? ['No retirado', 'warn'] :
       historical && record.total > 0 ? ['Retirado', ''] : status(record);
+    const socialNotified = notifications.some(entry => entry.reservationId === record.id && entry.purpose === 'social');
     const pending = balance(record);
     const id = escapeHTML(record.id);
-    const action = (name, text) => '<button type="button" class="secondary" data-action="' +
-      name + '" data-id="' + id + '">' + text + '</button>';
     const pay = historical ? '' : '<button type="button" data-action="pay" data-id="' + id + '">Abonar</button>';
     const details = '<button type="button" class="secondary" data-action="details" data-id="' + id +
       '" aria-label="Ver abonos" title="Ver abonos"><svg aria-hidden="true" width="18" height="18" ' +
       'viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
       '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg></button>';
-    const nonPickupAction = canMarkNonPickup(record) ? action('nonPickup', 'Marcar como no retirado') : '';
-    const thankYou = historical && historyState(record) === 'withdrawn' ? purchaseThankYouLink(record) : '';
-    const actions = historical ? thankYou + nonPickupAction + action('purge', 'Eliminar definitivamente') : [
-      action('reminder', remaining(record.due) < 0 ? 'Notificar vencimiento' : 'Enviar recordatorio'),
-      action('extend', 'Extender por excepción'),
-      socialInvitationLink(record.client, record.phone),
-      action('edit', 'Editar'),
-      nonPickupAction,
-      action('delete', 'Eliminar'),
-    ].join('');
     return '<tr role="row"><th role="rowheader" scope="row">' + escapeHTML(record.client) + '<small>' +
-      escapeHTML(record.phone) + '</small></th><td role="cell" class="reservation-actions"><div class="quick-actions">' + pay + details + '</div>' +
-      '<details class="row-actions"><summary>Más</summary><div class="buttons">' +
-      actions + '</div></details></td><td role="cell" class="reservation-reference">' + escapeHTML(record.description) +
+      escapeHTML(record.phone) + '</small>' + (socialNotified ? '<small class="tag social-sent" title="Invitaci&#243;n a redes registrada">Redes: notificado</small>' : '') + '</th><td role="cell" class="reservation-actions"><div class="quick-actions">' + pay + details + '<button type="button" class="secondary more-actions" data-more="' + id + '" aria-haspopup="dialog" aria-expanded="false" aria-controls="reservationMenu" aria-label="Abrir acciones del separado" title="Acciones"><span aria-hidden="true">⋮</span></button></div></td><td role="cell" class="reservation-reference">' + escapeHTML(record.description) +
       (record.brand ? '<small>' + escapeHTML(record.brand) + '</small>' : '') +
       '</td>' + tableCell('Inicio', escapeHTML(record.createdDate || '—'), 'date') +
       tableCell('Vencimiento', escapeHTML(record.due) + '<small class="tag ' + cls + '">' + label + '</small>', 'date') +
@@ -362,23 +375,26 @@ function whatsappLink(phone, message) {
 
 const storeTikTok = 'https://www.tiktok.com/@koquetas_boutique4';
 
-function whatsappMessageLink(phone, message, label) {
+function whatsappMessageLink(phone, message, label, attributes = '') {
   const link = whatsappLink(phoneKey(phone), message);
   if (!link) return '<span class="field-help">Revisa el indicativo de WhatsApp</span>';
   return '<a class="secondary social-link" href="' + escapeHTML(link) +
-    '" target="_blank" rel="noopener noreferrer">' + label + '</a>';
+    '" target="_blank" rel="noopener noreferrer" ' + attributes + '>' + label + '</a>';
 }
 
-function socialInvitationLink(name, phone) {
-  const message = 'Hola ' + name + ', te invitamos a seguir a Koquetas Boutique en nuestras redes: ' +
+function socialInvitationMessage(name) {
+  return 'Hola ' + name + ', te invitamos a seguir a Koquetas Boutique en nuestras redes: ' +
     'TikTok ' + storeTikTok + ' e Instagram https://www.instagram.com/koquetas_boutique_/ ¡Te esperamos!';
-  return whatsappMessageLink(phone, message, 'Invitar a redes');
+}
+
+function socialInvitationLink(name, phone, index) {
+  return whatsappMessageLink(phone, socialInvitationMessage(name), 'Invitar a redes', index === undefined ? '' : 'data-notify-contact="' + index + '"');
 }
 
 function purchaseThankYouLink(record) {
   const message = '💖✨ ¡Gracias por tu compra, ' + record.client + '! Esperamos que disfrutes tus prendas. ' +
     'Síguenos en TikTok para ver nuestras novedades: ' + storeTikTok + '\n¡Te esperamos en Koquetas Boutique! ✨💖';
-  return whatsappMessageLink(record.phone, message, 'Agradecer compra');
+  return whatsappMessageLink(record.phone, message, 'Agradecer compra', 'data-notify-reservation="' + escapeHTML(record.id) + '"');
 }
 
 function contactKey(name, phone) {
@@ -577,6 +593,7 @@ $('storeLogoFile').onchange = async event => {
 $('resetStoreLogo').onclick = () => changeStoreLogo();
 
 function locked() {
+  closeReservationMenu();
   balanceVisible = false;
   renderBalance([]);
   setSettingsOpen(false);
@@ -1137,7 +1154,142 @@ async function removeReservation(record, permanent) {
   render();
 }
 
-async function handleReservationAction(e){const b=e.target.closest('button[data-action]');if(!b)return;const r=data.find(x=>x.id===b.dataset.id);if(!r)return;const action=b.dataset.action;if(action==='nonPickup'){openNonPickup(r);return;}if(action!=='details' && isHistorical(r)!==(action==='purge'))return;switch(action){case 'pay':paymentId=r.id;$('paymentForm').reset();$('paymentAmount').value=formatPesos(String(balance(r)));$('paymentInfo').textContent=`${r.client} · Saldo: ${money(balance(r))}`;$('paymentError').textContent='';$('paymentDialog').showModal();break;case 'extend':extensionId=r.id;$('extensionDate').value=addDays(r.due,15);$('extensionDate').min=addDays(r.due,1);$('extensionReason').value='';$('extensionInfo').textContent=`${r.client} · Vencimiento actual: ${r.due}. Se sugieren 15 días más.`;$('extensionError').textContent='';$('extensionDialog').showModal();break;case 'details':openReservationDetail(r);break;case 'reminder':openReminder(r);break;case 'edit':openEditor(r);break;case 'delete':await removeReservation(r,false);break;case 'purge':await removeReservation(r,true);break;} }
+async function inviteReservationToSocial(record) {
+  const link = whatsappLink(phoneKey(record.phone), socialInvitationMessage(record.client));
+  if (!link) return;
+  window.open(link, '_blank', 'noopener,noreferrer');
+  confirmNotification(record.client, () => saveSocialNotification(record));
+}
+
+async function saveSocialNotification(record) {
+  const entry = {
+    reservationId: record.id, client: record.client, phone: record.phone,
+    description: record.description, due: record.due, channel: 'WhatsApp (redes)',
+    purpose: 'social', seller, sentAt: new Date().toISOString(),
+  };
+  notifications.push(entry);
+  try {
+    await save('Invitación a redes registrada', reservationLabel(record));
+  } catch {
+    notifications = notifications.filter(item => item !== entry);
+    throw Error('No se pudo guardar la marca de notificado.');
+  }
+  render();
+  renderNotifications();
+}
+
+
+document.addEventListener('click', event => {
+  const link = event.target.closest('a[data-notify-contact], a[data-notify-reservation]');
+  if (!link) return;
+  if (link.dataset.notifyReservation !== undefined) {
+    const record = data.find(item => item.id === link.dataset.notifyReservation);
+    if (record) confirmNotification(record.client, () => saveSocialNotification(record));
+  } else {
+    const contact = contacts[Number(link.dataset.notifyContact)];
+    if (!contact) return;
+    confirmNotification(contact.name, async () => {
+      const previous = {socialSentAt: contact.socialSentAt, socialSentBy: contact.socialSentBy};
+      contact.socialSentAt = new Date().toISOString();
+      contact.socialSentBy = seller;
+      try { await save('Invitacion a redes confirmada', contact.name); }
+      catch (error) { Object.assign(contact, previous); throw error; }
+      renderContacts();
+    });
+  }
+});
+
+async function handleReservationAction(e){const b=e.target.closest('button[data-action]');if(!b)return;const r=data.find(x=>x.id===b.dataset.id);if(!r)return;const action=b.dataset.action;if(b.disabled || !reservationActionAllowed(r, action))return;if(action==='nonPickup'){openNonPickup(r);return;}switch(action){case 'social':await inviteReservationToSocial(r);break;case 'pay':paymentId=r.id;$('paymentForm').reset();$('paymentAmount').value=formatPesos(String(balance(r)));$('paymentInfo').textContent=`${r.client} · Saldo: ${money(balance(r))}`;$('paymentError').textContent='';$('paymentDialog').showModal();break;case 'extend':extensionId=r.id;$('extensionDate').value=addDays(r.due,15);$('extensionDate').min=addDays(r.due,1);$('extensionReason').value='';$('extensionInfo').textContent=`${r.client} · Vencimiento actual: ${r.due}. Se sugieren 15 días más.`;$('extensionError').textContent='';$('extensionDialog').showModal();break;case 'details':openReservationDetail(r);break;case 'reminder':openReminder(r);break;case 'edit':openEditor(r);break;case 'delete':await removeReservation(r,false);break;case 'purge':await removeReservation(r,true);break;} }
+// One policy shared by rendering and delegated action dispatch.
+function reservationActionAllowed(record, action) {
+  const active = !isHistorical(record);
+  const overdue = remaining(record.due) < 0;
+  switch (action) {
+    case 'details': return true;
+    case 'social': return Boolean(whatsappLink(phoneKey(record.phone), 'redes'));
+    case 'pay': case 'reminder': case 'edit': case 'delete': return active;
+    case 'extend': return active && overdue;
+    case 'nonPickup': return active && canMarkNonPickup(record);
+    case 'purge': return isHistorical(record);
+    default: return false;
+  }
+}
+const reservationMenu = document.createElement('div');
+reservationMenu.id = 'reservationMenu';
+reservationMenu.className = 'reservation-menu';
+reservationMenu.setAttribute('role', 'dialog');
+reservationMenu.setAttribute('aria-label', 'Acciones del separado');
+reservationMenu.hidden = true;
+document.body.append(reservationMenu);
+let reservationMenuTrigger = null;
+const reservationMenuOptions = [
+  ['reminder', 'Notificar', '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/>'],
+  ['extend', 'Extender', '<path d="M8 2v4m8-4v4M3 10h18M16 16v6m-3-3h6"/><path d="M10 22H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v6"/>'],
+  ['edit', 'Editar', '<path d="m16 3 5 5M4 16 17 3a2.1 2.1 0 0 1 3 3L7 19l-4 1z"/>'],
+  ['social', 'Redes', '<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 10.5 6.8-4m-6.8 7 6.8 4"/>'],
+  ['nonPickup', 'No retirado', '<path d="m3 7 9 5 9-5M12 12v10M3 7l9-5 9 5v10l-9 5-9-5zM8 4.2l9 5M9 15l6 4m0-4-6 4"/>'],
+  ['delete', 'Eliminar', '<path d="M3 6h18M9 6V4h6v2M5 6l1 14h12l1-14M10 10v6m4-6v6"/>'],
+];
+function closeReservationMenu(restoreFocus = false) {
+  if (!reservationMenuTrigger) return;
+  const trigger = reservationMenuTrigger;
+  reservationMenuTrigger = null;
+  reservationMenu.hidden = true;
+  trigger.setAttribute('aria-expanded', 'false');
+  if (restoreFocus && trigger.isConnected) trigger.focus();
+}
+function positionReservationMenu() {
+  if (!reservationMenuTrigger) return;
+  if (!reservationMenuTrigger.isConnected) return closeReservationMenu();
+  const viewport = window.visualViewport;
+  const leftEdge = viewport?.offsetLeft || 0, topEdge = viewport?.offsetTop || 0;
+  const width = viewport?.width || innerWidth, height = viewport?.height || innerHeight;
+  const rect = reservationMenuTrigger.getBoundingClientRect();
+  const menu = reservationMenu.getBoundingClientRect();
+  reservationMenu.style.left = Math.max(leftEdge + 8, Math.min(rect.right - menu.width, leftEdge + width - menu.width - 8)) + 'px';
+  const below = rect.bottom + 8;
+  const top = below + menu.height <= topEdge + height - 8 ? below : rect.top - menu.height - 8;
+  reservationMenu.style.top = Math.max(topEdge + 8, Math.min(top, topEdge + height - menu.height - 8)) + 'px';
+}
+document.addEventListener('click', event => {
+  const trigger = event.target.closest('[data-more]');
+  if (trigger) {
+    const same = trigger === reservationMenuTrigger;
+    closeReservationMenu();
+    if (same) return;
+    const record = data.find(item => item.id === trigger.dataset.more);
+    if (!record) return;
+    reservationMenuTrigger = trigger;
+    const availableOptions = reservationMenuOptions.filter(([action]) => reservationActionAllowed(record, action));
+    reservationMenu.style.setProperty('--menu-columns', Math.max(1, Math.min(4, availableOptions.length)));
+    reservationMenu.innerHTML = '<div class="reservation-menu-grid">' + availableOptions.map(([action, label, paths]) => {
+      return '<span class="reservation-menu-option"><button type="button" data-action="' + action + '" data-id="' + escapeHTML(record.id) + '"' + ' class="' + (['nonPickup','delete'].includes(action) ? 'destructive' : '') + '"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">' + paths + '</svg><span>' + label + '</span></button></span>';
+    }).join('') + '</div>' + (historyState(record) === 'withdrawn' && isHistorical(record) ? '<div class="reservation-menu-footer">' + purchaseThankYouLink(record) + '</div>' : '') + (record.deletedAt ? '<div class="reservation-menu-footer"><button type="button" class="secondary" data-action="purge" data-id="' + escapeHTML(record.id) + '">Eliminar definitivamente</button></div>' : '');
+    reservationMenu.hidden = false;
+    trigger.setAttribute('aria-expanded', 'true');
+    positionReservationMenu();
+    reservationMenu.querySelector('button:not(:disabled)')?.focus();
+  } else if (!reservationMenu.contains(event.target)) closeReservationMenu();
+});
+reservationMenu.addEventListener('click', event => {
+  const button = event.target.closest('button[data-action]');
+  if (!button || button.disabled) {
+    if (event.target.closest('a')) closeReservationMenu();
+    return;
+  }
+  closeReservationMenu(true);
+  handleReservationAction(event);
+});
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && reservationMenuTrigger) { event.preventDefault(); closeReservationMenu(true); }
+  if (event.key === 'Tab' && reservationMenuTrigger) setTimeout(() => {
+    if (!reservationMenu.contains(document.activeElement)) closeReservationMenu();
+  }, 0);
+});
+window.addEventListener('resize', positionReservationMenu);
+document.addEventListener('scroll', positionReservationMenu, true);
+window.visualViewport?.addEventListener('resize', positionReservationMenu);
+window.visualViewport?.addEventListener('scroll', positionReservationMenu);
 $('list').onclick = handleReservationAction;
 $('reservationHistory').onclick = handleReservationAction;
 $('extensionForm').onsubmit = async event => {
@@ -1246,7 +1398,7 @@ function renderContacts() {
       '<span><b>' + name + '</b> · ' + phone + '</span></label></th>' +
       tableCell('Fecha de creación', date) + tableCell('Invitación a redes',
         '<span class="tag ' + (sent ? 'social-sent">Enviada' : 'social-pending">Sin confirmar') + '</span>') +
-      tableCell('Acciones', '<div class="buttons">' + socialInvitationLink(contact.name, contact.phone) +
+      tableCell('Acciones', '<div class="buttons">' + socialInvitationLink(contact.name, contact.phone, index) +
       '<button class="secondary" data-social-status="' + index + '" type="button">' +
       (sent ? 'Desmarcar enviado' : 'Marcar como enviada') + '</button></div>', 'contact-actions') + '</tr>';
   }).join('') || emptyTableRow(4, 'No hay contactos que mostrar.');
