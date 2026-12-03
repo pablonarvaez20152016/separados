@@ -30,7 +30,24 @@ function save(action, detail) {
   saveQueue = operation.catch(() => {});
   return operation;
 }
-const money = n => new Intl.NumberFormat('es-CO',{style:'currency',currency:'COP',maximumFractionDigits:0}).format(n);
+// Presentation only: stored values and financial/date calculations stay unchanged.
+const regionalProfile = Object.freeze({locale: 'es-CO', currency: 'COP', timeZone: 'America/Bogota'});
+const moneyFormatter = new Intl.NumberFormat(regionalProfile.locale, {
+  style: 'currency', currency: regionalProfile.currency, maximumFractionDigits: 0,
+});
+const integerFormatter = new Intl.NumberFormat(regionalProfile.locale, {maximumFractionDigits: 0});
+const money = value => typeof value === 'number' && Number.isFinite(value) ? moneyFormatter.format(value) : '—';
+const formatInteger = value => typeof value === 'number' && Number.isFinite(value) ? integerFormatter.format(value) : '—';
+function formatCivilDate(value) {
+  if (typeof value !== 'string' || !validContactDate(value)) return '—';
+  const [year, month, day] = value.split('-');
+  return day + '/' + month + '/' + year;
+}
+function formatTimestamp(value) {
+  if (!value || (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value))) return '—';
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? '—' : notificationDate.format(date);
+}
 const balance = r => Math.max(0,r.total-r.payments.reduce((a,p)=>a+p.amount,0));
 const escapeHTML = s => String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const dayNumber = d => Math.floor(Date.UTC(d.getFullYear(),d.getMonth(),d.getDate())/86400000);
@@ -72,8 +89,9 @@ document.querySelectorAll('[data-money]').forEach(input => {
   });
 });
 
-const notificationDate = new Intl.DateTimeFormat('es-CO', {
-  dateStyle: 'short', timeStyle: 'short', timeZone: 'America/Bogota',
+const notificationDate = new Intl.DateTimeFormat(regionalProfile.locale, {
+  timeZone: regionalProfile.timeZone, day: '2-digit', month: '2-digit', year: 'numeric',
+  hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
 });
 
 function tableCell(label, value, className = '') {
@@ -86,7 +104,7 @@ function emptyTableRow(columns, message) {
 
 function renderActivity() {
   $('activityList').innerHTML = [...activity].reverse().map(entry =>
-    '<tr role="row">' + tableCell('Fecha', escapeHTML(notificationDate.format(new Date(entry.date)))) +
+    '<tr role="row">' + tableCell('Fecha', escapeHTML(formatTimestamp(entry.date))) +
     tableCell('Vendedor/a', escapeHTML(entry.seller)) + tableCell('Acción', escapeHTML(entry.action)) +
     tableCell('Detalle', escapeHTML(entry.detail || '—')) + '</tr>'
   ).join('') || emptyTableRow(4, 'Aún no hay actividad registrada.');
@@ -102,7 +120,7 @@ function renderNotifications() {
     tableCell('Teléfono', escapeHTML(entry.phone)) + tableCell('Referencia', escapeHTML(entry.description)) +
     tableCell('Vencimiento', escapeHTML(entry.due)) + tableCell('Canal', escapeHTML(entry.channel)) +
     tableCell('Enviado por', escapeHTML(entry.seller || '—')) +
-    tableCell('Enviado', escapeHTML(notificationDate.format(new Date(entry.sentAt)))) + '</tr>'
+    tableCell('Enviado', escapeHTML(formatTimestamp(entry.sentAt))) + '</tr>'
   ).join('') || emptyTableRow(7, 'Aún no has registrado envíos.');
 }
 
@@ -225,6 +243,23 @@ function historyState(record) {
   return record.total > 0 ? 'withdrawn' : 'zero';
 }
 
+let listQuickFilter = 'all';
+const listMobileViewport = matchMedia('(max-width: 767px)');
+function matchesListQuickFilter(record) {
+  if (!listMobileViewport.matches || listQuickFilter === 'all') return true;
+  const days = remaining(record.due), anticipation = Number($('days').value);
+  if (listQuickFilter === 'overdue') return days < 0;
+  if (listQuickFilter === 'upcoming') return days >= 0 && days <= anticipation;
+  return days > anticipation;
+}
+$('reservationsView').addEventListener('click', event => {
+  const button = event.target.closest('[data-list-filter]');
+  if (!button) return;
+  listQuickFilter = button.dataset.listFilter;
+  document.querySelectorAll('[data-list-filter]').forEach(item => item.setAttribute('aria-pressed', String(item === button)));
+  render();
+});
+listMobileViewport.addEventListener('change', () => { if (!$('app').hidden) render(); });
 function render() {
   closeReservationMenu();
   const active = data.filter(record => !isHistorical(record));
@@ -236,7 +271,7 @@ function render() {
   const query = $('search').value.trim().toLocaleLowerCase();
   const rows = active.filter(record => (
     [record.client, record.phone, record.description, record.brand].join(' ').toLocaleLowerCase().includes(query)
-  )).sort((a, b) => a.due.localeCompare(b.due));
+  ) && matchesListQuickFilter(record)).sort((a, b) => a.due.localeCompare(b.due));
   const filter = $('historyState').value;
   const history = data.filter(record => isHistorical(record) && (!filter || historyState(record) === filter))
     .sort((a, b) => historicalDate(b).localeCompare(historicalDate(a)));
@@ -250,6 +285,9 @@ function reservationRows(records, historical = false) {
   return records.map(record => {
     const [label, cls] = record.deletedAt ? ['Eliminado', 'late'] : record.nonPickup ? ['No retirado', 'warn'] :
       historical && record.total > 0 ? ['Retirado', ''] : status(record);
+    const daysUntilDue = remaining(record.due);
+    const mobileState = daysUntilDue < 0 ? 'overdue' : daysUntilDue <= Number($('days').value) ? 'upcoming' : 'current';
+    const mobileLabel = daysUntilDue < 0 ? 'Vencido hace ' + (-daysUntilDue) + ' días' : daysUntilDue === 0 ? 'Vence hoy' : daysUntilDue <= Number($('days').value) ? 'Vence en ' + daysUntilDue + ' días' : 'Vence el ' + formatCivilDate(record.due);
     const socialNotified = notifications.some(entry => entry.reservationId === record.id && entry.purpose === 'social');
     const pending = balance(record);
     const id = escapeHTML(record.id);
@@ -258,11 +296,11 @@ function reservationRows(records, historical = false) {
       '" aria-label="Ver abonos" title="Ver abonos"><svg aria-hidden="true" width="18" height="18" ' +
       'viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
       '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg></button>';
-    return '<tr role="row"><th role="rowheader" scope="row">' + escapeHTML(record.client) + '<small>' +
-      escapeHTML(record.phone) + '</small>' + (socialNotified ? '<small class="tag social-sent" title="Invitaci&#243;n a redes registrada">Redes: notificado</small>' : '') + '</th><td role="cell" class="reservation-actions"><div class="quick-actions">' + pay + details + '<button type="button" class="secondary more-actions" data-more="' + id + '" aria-haspopup="dialog" aria-expanded="false" aria-controls="reservationMenu" aria-label="Abrir acciones del separado" title="Acciones"><span aria-hidden="true">⋮</span></button></div></td><td role="cell" class="reservation-reference">' + escapeHTML(record.description) +
+    return '<tr role="row"><th role="rowheader" scope="row"><span class="reservation-client-name">' + escapeHTML(record.client) + (!historical && socialNotified ? '<span class="list-mobile-only list-social-icon" role="img" aria-label="Invitacion a redes registrada como enviada; entrega no verificada" title="Invitacion registrada como enviada">&#10003;&#10003;</span>' : '') + '</span>' + '<small>' +
+      escapeHTML(record.phone) + '</small>' + (socialNotified ? '<small class="tag social-sent reservation-social-label" title="Invitaci&#243;n a redes registrada">Redes: notificado</small>' : '') + '</th><td role="cell" class="reservation-actions"><div class="quick-actions">' + pay + details + '<button type="button" class="secondary more-actions" data-more="' + id + '" aria-haspopup="dialog" aria-expanded="false" aria-controls="reservationMenu" aria-label="Abrir acciones del separado" title="Acciones"><span aria-hidden="true">⋮</span></button></div></td><td role="cell" class="reservation-reference">' + escapeHTML(record.description) +
       (record.brand ? '<small>' + escapeHTML(record.brand) + '</small>' : '') +
       '</td>' + tableCell('Inicio', escapeHTML(record.createdDate || '—'), 'date') +
-      tableCell('Vencimiento', escapeHTML(record.due) + '<small class="tag ' + cls + '">' + label + '</small>', 'date') +
+      tableCell('Vencimiento', '<span class="reservation-due-desktop">' + escapeHTML(record.due) + '<small class="tag ' + cls + '">' + label + '</small></span>' + (!historical ? '<span class="list-mobile-only list-due-row"><span class="list-state ' + mobileState + '">' + escapeHTML(mobileLabel) + '</span><time datetime="' + escapeHTML(record.due) + '">' + escapeHTML(formatCivilDate(record.due)) + '</time></span>' : ''), 'date') +
       tableCell('Total', money(record.total), 'amount') + tableCell('Abonado', money(record.total - pending), 'amount') +
       tableCell('Saldo', money(pending), 'amount pending-amount') + '</tr>';
   }).join('');
@@ -726,8 +764,8 @@ $('authForm').onsubmit = async event => {
   }
 };
 
-const colombiaDateFormat = new Intl.DateTimeFormat('es-CO', {
-  timeZone: 'America/Bogota', year: 'numeric', month: '2-digit', day: '2-digit',
+const colombiaDateFormat = new Intl.DateTimeFormat(regionalProfile.locale, {
+  timeZone: regionalProfile.timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
 });
 function colombiaDate(date = new Date()) {
   const parts = Object.fromEntries(colombiaDateFormat.formatToParts(date).map(({type, value}) => [type, value]));
@@ -1397,44 +1435,109 @@ function updateContactSelection() {
   selectVisible.indeterminate = visibleSelected > 0 && visibleSelected < visibleContactIndices.length;
   $('contactsExport').disabled = selectedContacts.size === 0 || exportingContacts;
   $('clearContactSelection').disabled = selectedContacts.size === 0;
+  $('contactsView').classList.toggle('has-contact-selection', selectedContacts.size > 0);
   const outside = selectedContacts.size - visibleSelected;
   $('contactSelectionCount').textContent = selectedContacts.size + ' seleccionados' +
     (outside ? ' · ' + outside + ' fuera del filtro' : '');
 }
 
 function renderContacts() {
+  closeContactMenu();
+  const mobile = matchMedia('(max-width: 767px)').matches;
   const query = $('contactSearch').value.trim().toLocaleLowerCase();
-  const from = $('contactFrom').value;
-  const to = $('contactTo').value;
+  let from = $('contactFrom').value;
+  let to = $('contactTo').value;
+  if (mobile && $('contactDatePreset').value !== 'custom') {
+    const preset = $('contactDatePreset').value;
+    to = preset === 'all' ? '' : colombiaDate();
+    from = preset === 'all' ? '' : addDays(to, -(Number(preset) - 1));
+  }
   const invalidRange = from && to && from > to;
   const visible = invalidRange ? [] : contacts.map((contact, index) => ({contact, index}))
     .filter(({contact}) => {
       const matchesSearch = (contactDisplayName(contact) + ' ' + contact.phone).toLocaleLowerCase().includes(query);
-      return matchesSearch && (!from || (contact.createdOn && contact.createdOn >= from)) &&
+      const state = mobile ? $('contactInvitationState').value : 'all';
+      const matchesState = state === 'all' || (state === 'sent' ? Boolean(contact.socialSentAt) : !contact.socialSentAt);
+      return matchesSearch && matchesState && (!from || (contact.createdOn && contact.createdOn >= from)) &&
         (!to || (contact.createdOn && contact.createdOn <= to));
     }).sort((a, b) => (b.contact.createdOn || '').localeCompare(a.contact.createdOn || '') || b.index - a.index);
   visibleContactIndices = visible.map(({index}) => index);
   $('contactsList').innerHTML = visible.map(({contact, index}) => {
     const name = escapeHTML(contactDisplayName(contact));
+    const compactName = escapeHTML(contact.name);
     const phone = escapeHTML(contact.phone);
     const date = contact.createdOn
-      ? '<time datetime="' + escapeHTML(contact.createdOn) + '">' + escapeHTML(contact.createdOn.split('-').reverse().join('/')) + '</time>'
+      ? '<time datetime="' + escapeHTML(contact.createdOn) + '">' + escapeHTML(formatCivilDate(contact.createdOn)) + '</time>'
       : 'Sin fecha de creación';
     const sent = Boolean(contact.socialSentAt);
     return '<tr role="row"><th scope="row" role="rowheader"><label class="contact-choice"><input type="checkbox" data-select-contact="' + index +
       '" aria-label="Seleccionar a ' + name + '"' + (selectedContacts.has(index) ? ' checked' : '') + '>' +
-      '<span><b>' + name + '</b> · ' + phone + '</span></label></th>' +
-      tableCell('Fecha de creación', date) + tableCell('Invitación a redes',
-        '<span class="tag ' + (sent ? 'social-sent">Enviada' : 'social-pending">Sin confirmar') + '</span>') +
-      tableCell('Acciones', '<div class="buttons">' + socialInvitationLink(contact.name, contact.phone, index) +
+      '<span class="contact-desktop-identity"><b>' + name + '</b> · ' + phone + '</span><span class="contact-mobile-identity contacts-mobile-only"><b>' + compactName + '</b><small>' + phone + '</small></span></label></th>' +
+      tableCell('Fecha de creación', date, 'contact-created-cell') + tableCell('Invitación a redes',
+        '<span class="contact-desktop-status tag ' + (sent ? 'social-sent">Enviada' : 'social-pending">Sin confirmar') + '</span><span class="contacts-mobile-only contact-status-icon" role="img" aria-label="' + (sent ? 'Enviada' : 'Sin confirmar') + '" title="' + (sent ? 'Enviada' : 'Sin confirmar') + '">' + (sent ? '&#10003;' : '&#9719;') + '</span>', 'contact-status-cell') +
+      tableCell('Acciones', '<button type="button" class="secondary contacts-mobile-only contact-more" data-contact-more="' + index + '" aria-label="Acciones del contacto" aria-haspopup="dialog" aria-expanded="false">&#8942;</button><div class="buttons contact-desktop-actions">' + socialInvitationLink(contact.name, contact.phone, index) +
       '<button class="secondary" data-social-status="' + index + '" type="button">' +
       (sent ? 'Desmarcar enviado' : 'Marcar como enviada') + '</button></div>', 'contact-actions') + '</tr>';
   }).join('') || emptyTableRow(4, 'No hay contactos que mostrar.');
   $('contactsStatus').textContent = invalidRange ? 'La fecha Desde debe ser anterior o igual a Hasta.' :
     visible.length + ' de ' + contacts.length + ' contactos';
+  $('mobileContactCount').textContent = formatInteger(visible.length) + '/' + formatInteger(contacts.length);
   updateContactSelection();
 }
 
+const contactMenu = document.createElement('div');
+contactMenu.className = 'contact-context-menu';
+contactMenu.hidden = true;
+contactMenu.setAttribute('role', 'dialog');
+contactMenu.setAttribute('aria-label', 'Acciones del contacto');
+document.body.append(contactMenu);
+let contactMenuTrigger = null;
+function closeContactMenu(restore = false) {
+  contactMenu.hidden = true;
+  if (contactMenuTrigger) {
+    contactMenuTrigger.setAttribute('aria-expanded', 'false');
+    if (restore && contactMenuTrigger.isConnected) contactMenuTrigger.focus();
+  }
+  contactMenuTrigger = null;
+}
+document.addEventListener('click', event => {
+  const trigger = event.target.closest('[data-contact-more]');
+  if (trigger) {
+    const same = contactMenuTrigger === trigger;
+    closeContactMenu();
+    if (same) return;
+    const index = Number(trigger.dataset.contactMore), contact = contacts[index];
+    if (!contact) return;
+    closeReservationMenu();
+    contactMenuTrigger = trigger;
+    contactMenu.innerHTML = socialInvitationLink(contact.name, contact.phone, index) + '<button type="button" class="secondary" data-contact-mark="' + index + '">' + (contact.socialSentAt ? 'Desmarcar enviado' : 'Marcar como enviada') + '</button><small>' + escapeHTML(contact.createdOn || 'Sin fecha de creacion') + '</small>';
+    contactMenu.hidden = false;
+    trigger.setAttribute('aria-expanded', 'true');
+    const rect = trigger.getBoundingClientRect(), box = contactMenu.getBoundingClientRect();
+    contactMenu.style.left = Math.max(8, Math.min(rect.right - box.width, innerWidth - box.width - 8)) + 'px';
+    contactMenu.style.top = Math.max(8, rect.bottom + box.height + 8 < innerHeight ? rect.bottom + 4 : rect.top - box.height - 4) + 'px';
+    contactMenu.querySelector('a,button')?.focus();
+  } else if (!contactMenu.contains(event.target)) closeContactMenu();
+});
+contactMenu.addEventListener('click', event => {
+  const button = event.target.closest('[data-contact-mark]');
+  if (button) $('contactsList').querySelector('[data-social-status="' + button.dataset.contactMark + '"]')?.click();
+  if (button || event.target.closest('a')) closeContactMenu(true);
+});
+document.addEventListener('keydown', event => { if (event.key === 'Escape') closeContactMenu(true); });
+window.addEventListener('resize', () => { closeContactMenu(); renderContacts(); });
+document.addEventListener('scroll', () => closeContactMenu(), true);
+$('contactFilterToggle').onclick = () => {
+  const panel = $('mobileContactFilters');
+  panel.hidden = !panel.hidden;
+  $('contactFilterToggle').setAttribute('aria-expanded', String(!panel.hidden));
+  $('contactsView').classList.toggle('contact-filters-open', !panel.hidden);
+};
+$('contactDatePreset').onchange = () => {
+  $('contactsView').classList.toggle('contact-custom-dates', $('contactDatePreset').value === 'custom');
+  renderContacts();
+};
+$('contactInvitationState').onchange = renderContacts;
 for (const id of ['contactSearch', 'contactFrom', 'contactTo']) $(id).oninput = renderContacts;
 $('newContact').onclick = () => {
   $('newContactForm').reset();
