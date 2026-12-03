@@ -587,3 +587,11 @@ textarea.reminder-message { display: block; width: 100%; min-height: 160px; marg
 textarea.reminder-message:focus { outline: 2px solid var(--brand); outline-offset: 2px; }
 #reminderWhatsApp[aria-disabled="true"] { opacity: .5; cursor: default; }
 @media (max-width: 767px) { textarea.reminder-message { font-size: 16px; } }
+
+.delete-reservation-dialog { max-width: 430px; padding: 24px; border-radius: 18px; }
+.delete-reservation-icon { display: grid; place-items: center; width: 52px; height: 52px; border-radius: 16px; color: #c52d42; background: #fff0f1; }
+.delete-reservation-dialog h2 { margin: 18px 0 8px; font-size: 1.3rem; }
+.delete-reservation-client { margin: 0; color: var(--text); font-weight: 750; overflow-wrap: anywhere; }
+.delete-reservation-dialog .actions { flex-wrap: wrap; gap: 8px; margin-top: 24px; }
+.danger-button { background: #c52d42; color: white; }
+.danger-button:disabled { opacity: .6; cursor: wait; }

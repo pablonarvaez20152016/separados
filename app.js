@@ -776,12 +776,16 @@ function recordGarments(record) {
   }];
 }
 
+function normalizeGarmentLabel(value) {
+  const text = value.trim().toLocaleLowerCase('es-CO');
+  return text.charAt(0).toLocaleUpperCase('es-CO') + text.slice(1);
+}
 function garmentDraft() {
   const value = $('quantity').value.trim();
   return {
     description: $('description').value.trim(),
-    brand: $('brand').value.trim(),
-    color: $('garmentColor').value.trim() || defaultGarmentColor,
+    brand: normalizeGarmentLabel($('brand').value),
+    color: normalizeGarmentLabel($('garmentColor').value) || defaultGarmentColor,
     quantity: /^\d+$/.test(value) ? Number(value) : NaN,
     unitPrice: readPesos('unitPrice'),
   };
@@ -1133,26 +1137,47 @@ function openReservationDetail(record) {
   $('detailDialog').showModal();
 }
 
-async function removeReservation(record, permanent) {
-  const question = permanent
-    ? '¿Borrar definitivamente el separado de ' + record.client + ' y sus abonos?'
-    : '¿Mover el separado de ' + record.client + ' a Histórico como eliminado?';
-  if (!confirm(question)) return;
-
+let pendingReservationDeletion = null;
+function removeReservation(record, permanent) {
+  if (!reservationActionAllowed(record, permanent ? 'purge' : 'delete')) return;
+  pendingReservationDeletion = {id: record.id, permanent};
+  $('deleteReservationTitle').textContent = permanent ? 'Eliminar definitivamente' : 'Eliminar separado';
+  $('deleteReservationClient').textContent = record.client;
+  $('deleteReservationMessage').textContent = permanent
+    ? 'Se borrarán este separado y sus abonos de forma permanente. Esta acción no se puede deshacer.'
+    : 'El separado se moverá al Histórico como eliminado. Sus datos y abonos se conservarán allí.';
+  $('confirmDeleteReservation').textContent = permanent ? 'Eliminar definitivamente' : 'Eliminar separado';
+  $('deleteReservationError').textContent = '';
+  $('deleteReservationDialog').showModal();
+}
+$('deleteReservationDialog').addEventListener('close', () => { pendingReservationDeletion = null; });
+$('deleteReservationForm').onsubmit = async event => {
+  event.preventDefault();
+  const button = $('confirmDeleteReservation');
+  if (!pendingReservationDeletion || button.disabled) return;
+  const {id, permanent} = pendingReservationDeletion;
+  const record = data.find(item => item.id === id);
+  if (!record || !reservationActionAllowed(record, permanent ? 'purge' : 'delete')) {
+    $('deleteReservationError').textContent = 'Esta acción ya no está disponible para el separado.';
+    return;
+  }
+  button.disabled = true;
+  $('deleteReservationError').textContent = '';
   const previous = data;
   data = permanent ? data.filter(item => item !== record) : data.map(item =>
     item === record ? {...record, deletedAt: new Date().toISOString(), deletedBy: seller} : item
   );
   try {
-    if (permanent) await save('Separado borrado definitivamente');
-    else await save('Separado eliminado', reservationLabel(record));
+    await save(permanent ? 'Separado borrado definitivamente' : 'Separado eliminado', permanent ? '' : reservationLabel(record));
+    $('deleteReservationDialog').close();
+    render();
   } catch {
     data = previous;
-    alert('No se pudo eliminar el separado.');
-    return;
+    $('deleteReservationError').textContent = 'No se pudo eliminar el separado. Intenta de nuevo.';
+  } finally {
+    button.disabled = false;
   }
-  render();
-}
+};
 
 async function inviteReservationToSocial(record) {
   const link = whatsappLink(phoneKey(record.phone), socialInvitationMessage(record.client));
