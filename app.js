@@ -1283,12 +1283,10 @@ async function handleReservationAction(e){const b=e.target.closest('button[data-
 // One policy shared by rendering and delegated action dispatch.
 function reservationActionAllowed(record, action) {
   const active = !isHistorical(record);
-  const overdue = remaining(record.due) < 0;
   switch (action) {
     case 'details': return true;
     case 'social': return Boolean(whatsappLink(phoneKey(record.phone), 'redes'));
-    case 'pay': case 'reminder': case 'edit': case 'delete': return active;
-    case 'extend': return active && overdue;
+    case 'pay': case 'reminder': case 'edit': case 'delete': case 'extend': return active;
     case 'nonPickup': return active && canMarkNonPickup(record);
     case 'purge': return isHistorical(record);
     default: return false;
@@ -1378,7 +1376,7 @@ $('extensionForm').onsubmit = async event => {
   const nextDue = $('extensionDate').value;
   const reason = $('extensionReason').value.trim();
   const error = $('extensionError');
-  if (!record || balance(record) <= 0 || !reason || !nextDue || nextDue <= record.due) {
+  if (!record || !reservationActionAllowed(record, 'extend') || !reason || !nextDue || nextDue <= record.due) {
     error.textContent = 'Indica un motivo y una fecha posterior al vencimiento actual.';
     return;
   }
