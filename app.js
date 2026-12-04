@@ -952,7 +952,21 @@ function openEditor(record = null) {
   $('editor').showModal();
 }
 $('newBtn').onclick = () => openEditor();
-function updateDueFromStart(){if(!$('startDate').disabled)$('due').value=$('startDate').value?addMonth($('startDate').value):'';}
+const paymentExtensionDays = 15;
+
+function dueFromStart(startDate, record) {
+  if (record && (!startDate || record.createdDate === startDate)) return record.due;
+  if (!startDate) return '';
+  const extraDays = record?.payments.reduce((sum, payment) => sum + (payment.extensionDays || 0), 0) || 0;
+  const initialDue = addMonth(startDate);
+  return extraDays ? addDays(initialDue, extraDays) : initialDue;
+}
+
+function updateDueFromStart() {
+  if ($('startDate').disabled) return;
+  const record = data.find(item => item.id === $('editId').value);
+  $('due').value = dueFromStart($('startDate').value, record);
+}
 $('startDate').addEventListener('input',updateDueFromStart);
 $('startDate').addEventListener('change',updateDueFromStart);
 document.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>$(b.dataset.close).close());
@@ -1001,7 +1015,7 @@ $('editForm').onsubmit = async event => {
     garments: [...garments],
     createdBy: old ? old.createdBy : seller,
     updatedBy: seller,
-    due: old && (startDateLocked || !startDate) ? old.due : addMonth(startDate),
+    due: startDateLocked ? old.due : dueFromStart(startDate, old),
     createdDate: startDateLocked ? old.createdDate : startDate,
     extensions: old?.extensions || [],
     total,
@@ -1388,23 +1402,33 @@ $('extensionForm').onsubmit = async event => {
 
 $('paymentForm').onsubmit = async event => {
   event.preventDefault();
+  const button = $('paymentForm').querySelector('button[type="submit"], .actions button:not([type])');
+  if (button.disabled) return;
   const record = data.find(item => item.id === paymentId);
   const amount = readPesos('paymentAmount');
   const error = $('paymentError');
-  if (!record || !Number.isSafeInteger(amount) || amount <= 0 || amount > balance(record)) {
+  if (!record || !reservationActionAllowed(record, 'pay') || !Number.isSafeInteger(amount) || amount <= 0 || amount > balance(record)) {
     error.textContent = 'Ingresa un valor positivo que no supere el saldo.';
     return;
   }
   const previousPayments = record.payments;
+  const previousDue = record.due;
+  const nextDue = addDays(previousDue, paymentExtensionDays);
   record.payments = [...previousPayments, {
     amount, note: $('paymentNote').value.trim(), seller, date: new Date().toISOString(),
+    extensionDays: paymentExtensionDays,
   }];
+  record.due = nextDue;
+  button.disabled = true;
   try {
-    await save('Abono registrado', reservationLabel(record) + ' · ' + money(amount));
+    await save('Abono registrado', reservationLabel(record) + ' · ' + money(amount) + ' · Nuevo vencimiento ' + formatCivilDate(nextDue));
   } catch {
     record.payments = previousPayments;
+    record.due = previousDue;
     error.textContent = 'No se pudo guardar el abono.';
     return;
+  } finally {
+    button.disabled = false;
   }
   $('paymentDialog').close();
   render();
