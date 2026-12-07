@@ -1,0 +1,71 @@
+# CI revisa los cambios automaticamente; este workflow no publica la app.
+name: CI educativo
+
+# Eventos que ponen en marcha el pipeline.
+on:
+  push:
+    branches: [developer, main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+# Solo lectura: no permite fusionar, escribir codigo ni desplegar.
+permissions:
+  contents: read
+
+jobs:
+  verificar:
+    name: Verificar sintaxis y formatos
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # Los pasos se ejecutan en orden; un error omite los siguientes.
+    steps:
+      - name: 1. Descargar el repositorio
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: 2. Preparar Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          package-manager-cache: false
+
+      # No hay npm install: estas pruebas solo necesitan Node.js.
+      - name: 3. Comprobar sintaxis JavaScript
+        run: |
+          node --check app.js
+          node --check servidor.cjs
+          node --check tests/formatters.cjs
+
+      - name: 4. Ejecutar pruebas de formatos
+        run: node tests/formatters.cjs
+
+      - name: 5. Comprobar espacios del cambio
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          # PR: base frente al resultado; push: todos los commits enviados.
+          if [[ -n "$BASE_SHA" && ! "$BASE_SHA" =~ ^0+$ ]]; then
+            git diff --check "$BASE_SHA" "$HEAD_SHA"
+          else
+            # Manual o primer push: revisar el ultimo commit.
+            git show --format= --check "$HEAD_SHA"
+          fi
+
+      - name: 6. Escribir resumen del aprendizaje
+        if: ${{ always() }}
+        env:
+          RESULTADO: ${{ job.status }}
+        run: |
+          {
+            echo '## CI educativo'
+            echo "Resultado de las verificaciones: **$RESULTADO**"
+            echo ''
+            echo 'Abre cada paso para leer sus comandos y resultados.'
+            echo 'Este workflow no hace merge, despliegue ni revision con IA.'
+            echo 'Guia: docs/PIPELINE_EDUCATIVO.md.'
+          } >> "$GITHUB_STEP_SUMMARY"

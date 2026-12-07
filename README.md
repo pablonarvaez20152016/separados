@@ -41,3 +41,7 @@ En la lista de contactos, después de enviar el mensaje por WhatsApp, usa **Marc
 Al crear la cuenta se activa el código de recuperación. Usa **Abrir borrador de correo** si quieres enviártelo desde tu aplicación de correo. Si ya tienes una cuenta, puedes crear o reemplazar el código en **Recuperación de acceso**. El código permite cambiar la contraseña si la olvidas. Solo funciona para los datos o copias que se hayan guardado después de activarlo. Un código nuevo invalida el anterior para copias posteriores; conserva el anterior si necesitas abrir copias antiguas. El código y la copia deben guardarse por separado.
 
 Para salir, pulsa **Salir**. El nombre sugerido comienza con la fecha local de Colombia, por ejemplo, `2026-11-28-separados-copia-cifrada.json`. Según el navegador, puedes elegir dónde guardar el archivo o se iniciará una descarga. Para continuar en otro dispositivo, abre la app, usa **Sincronizar con archivo** y escribe la contraseña con la que guardaste la copia. Si ya hay datos en ese navegador, la app te pedirá confirmar su reemplazo. Cancelar el selector mantiene la aplicación abierta. Cerrar la pestaña o el navegador no garantiza una copia. Para recuperar, usa **Recuperar con código** en la pantalla de acceso y, si es necesario, selecciona una copia cifrada. La recuperación desde una copia reemplaza los datos locales tras confirmación.
+
+## Pipeline educativo
+
+Consulta [la guia de GitHub Actions](docs/PIPELINE_EDUCATIVO.md) para entender las verificaciones automaticas. Este pipeline de CI no fusiona ni despliega cambios.
