@@ -494,7 +494,7 @@ body:has(dialog[open]) { overflow: hidden; }
 @media (max-width: 640px) {
   .contact-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .contact-filters label { min-width: 0; margin: 6px 0; }
-  .contact-filters label:first-child { grid-column: 1 / -1; }
+  .contact-filters .contact-search { grid-column: 1 / -1; }
   .contact-filters input { min-width: 0; }
   .contact-row .buttons { margin-left: 26px; }
   #nonPickupForm textarea { font-size: 16px; }
@@ -506,7 +506,6 @@ body:has(dialog[open]) { overflow: hidden; }
 #toggleBalance { display: grid; justify-self: end; place-items: center; width: 34px; height: 34px; padding: 0; }
 #toggleBalance[aria-pressed="false"] .balance-slash { display: none; }
 @media (max-width: 767px) {
-  .sidebar, #app.sidebar-collapsed .sidebar { grid-template-columns: repeat(6, minmax(0, 1fr)); }
   .sidebar > button, #app.sidebar-collapsed .sidebar > button { font-size: .63rem; }
   #toggleBalance { width: 40px; height: 40px; }
   .mobile-table .contact-actions { grid-column: 1 / -1; }
@@ -642,14 +641,15 @@ textarea.reminder-message:focus { outline: 2px solid var(--brand); outline-offse
   #contactsStatus { margin: 0; font-size: var(--font-meta); }
   #contactsView .contact-filters { display: grid; grid-template-columns: minmax(0, 1fr) 44px; gap: var(--space-2); }
   #contactsView .contact-filters > label { display: none; margin: 0; font-size: var(--font-meta); }
-  #contactsView .contact-filters > label:first-of-type { display: block; grid-column: 1; grid-row: 1; font-size: 0; }
+  #contactsView .contact-search { grid-column: 1; grid-row: 1; }
+  #contactsView .contact-search > label { margin: 0; font-size: 0; }
   #contactsView #contactSearch { margin: 0; height: var(--control-mobile); font-size: var(--font-input); padding: 8px 10px; }
   #contactFilterToggle { grid-column: 2; grid-row: 1; padding: 10px; justify-content: center; align-items: center; }
   #contactsView #mobileContactFilters:not([hidden]) { display: grid; grid-column: 1 / -1; grid-template-columns: repeat(2,minmax(0,1fr)); gap: var(--space-2); }
   #contactsView #mobileContactFilters[hidden] { display: none; }
   #mobileContactFilters label { margin: 0; min-width: 0; font-size: var(--font-meta); }
   #mobileContactFilters select, #contactsView .contact-filters input[type=date] { min-width: 0; width: 100%; height: var(--control-mobile); margin-top: 3px; padding: 6px; font-size: var(--font-input); }
-  #contactsView.contact-custom-dates.contact-filters-open .contact-filters > label:not(:first-of-type) { display: block; grid-column: auto; }
+  #contactsView.contact-custom-dates.contact-filters-open .contact-filters > label { display: block; grid-column: auto; }
   #contactsView .contact-selection { gap: 4px 8px; font-size: var(--font-meta); }
   #contactsView .contact-selection label { min-height: var(--control-mobile); font-size: var(--font-meta); font-weight: 500; }
   #contactsView #contactSelectionCount { font-size: var(--font-meta); }
@@ -664,7 +664,7 @@ textarea.reminder-message:focus { outline: 2px solid var(--brand); outline-offse
   #contactsList .contact-mobile-identity { display: flex; flex-direction: column; min-width: 0; }
   #contactsList .contact-mobile-identity b { font-size: var(--font-list); font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #contactsList .contact-mobile-identity small { font-size: var(--font-meta); font-weight: 400; color: var(--text-muted); }
-  #contactsList :is(.contact-created-cell,.contact-desktop-identity,.contact-desktop-status,.contact-desktop-actions) { display: none; }
+  #contactsList :is(.contact-created-cell,.contact-origin-cell,.contact-desktop-identity,.contact-desktop-status,.contact-desktop-actions) { display: none; }
   #contactsList td[data-label]::before { display: none; }
   #contactsList .contact-status-cell { grid-column: 2; }
   #contactsList .contact-status-icon { color: var(--brand-strong); font-size: 20px; }
@@ -689,8 +689,8 @@ textarea.reminder-message:focus { outline: 2px solid var(--brand); outline-offse
   #reservationsView .summary .card:last-child { padding-right: 0; }
   #reservationsView .filters { display: grid; grid-template-columns: minmax(0,1fr) 108px; gap: var(--space-2); margin: var(--space-2) 0 0; padding: 0; background: transparent; border: 0; box-shadow: none; }
   #reservationsView .filters label { position: relative; font-size: 0; min-width: 0; }
-  #reservationsView .filters label::before { position: absolute; left: 10px; top: 12px; width: 18px; height: 18px; content: ''; pointer-events: none; background: var(--text-muted); mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2'%3E%3Ccircle cx='10.5' cy='10.5' r='6.5'/%3E%3Cpath d='m16 16 5 5'/%3E%3C/svg%3E") center/contain no-repeat; }
-  #reservationsView .filters label:last-child::before { mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2'%3E%3Cpath d='M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4'/%3E%3C/svg%3E"); }
+  #reservationsView :is(.reservation-search .search-input-wrap, .filters > label)::before { position: absolute; left: 10px; top: 12px; width: 18px; height: 18px; content: ''; pointer-events: none; background: var(--text-muted); mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2'%3E%3Ccircle cx='10.5' cy='10.5' r='6.5'/%3E%3Cpath d='m16 16 5 5'/%3E%3C/svg%3E") center/contain no-repeat; }
+  #reservationsView .filters > label::before { mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2'%3E%3Cpath d='M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4'/%3E%3C/svg%3E"); }
   #reservationsView .filters :is(input,select) { height: var(--control-mobile); font-size: var(--font-input); padding: 8px 4px 8px 32px; margin: 0; }
   #reservationsView .list-quick-filters { display: flex; gap: var(--space-1); padding: var(--space-1) 0; }
   #reservationsView .list-quick-filters button { flex: 1; min-width: 0; min-height: var(--control-mobile); padding: 4px; font-size: var(--font-button); font-weight: 500; color: var(--text-muted); background: transparent; }
@@ -720,4 +720,55 @@ textarea.reminder-message:focus { outline: 2px solid var(--brand); outline-offse
   #reservationsView #list .quick-actions .secondary { background: transparent; }
   #reservationsView #list .empty { grid-column: 1 / -1; }
   #reservationsView .reservation-insights { margin-top: var(--space-4); }
+}
+.reservation-search, .contact-search { min-width: 0; }
+.search-input-wrap { position: relative; min-width: 0; margin-top: 4px; }
+.reservation-search { flex: 3 1 150px; }
+.contact-search > label { margin: 0; }
+#reservationsView .filters > label { flex: 1 1 135px; }
+#reservationsView #search, #contactsView #contactSearch { padding-right: var(--control-mobile); margin-top: 0; }
+.search-clear:not([hidden]) { display: grid; }
+.search-clear {
+  position: absolute;
+  inset: 0 0 0 auto;
+  place-items: center;
+  width: 40px;
+  padding: 0;
+  background: transparent;
+}
+#list tr:has(.reservation-pick) { cursor: pointer; }
+#list tr.reservation-selected { background: var(--brand-soft); }
+.reservation-pick { padding: 0; border-radius: var(--radius-control); background: transparent; color: inherit; font: inherit; text-align: left; overflow-wrap: anywhere; }
+.reservation-pick:hover { filter: none; }
+@media (max-width: 767px) {
+  .search-clear { width: var(--control-mobile); }
+  .search-input-wrap { margin-top: 0; }
+  #reservationsView .reservation-search > label, #contactsView .contact-search > label { height: 0; overflow: hidden; }
+}
+@media (min-width: 768px) {
+  .contact-filters { align-items: end; }
+  .contact-filters > label { margin: 0; min-width: 0; }
+  .contact-filters > label > input { margin-top: var(--space-1); }
+  .contact-filters :is(#contactSearch, #contactFrom, #contactTo) {
+    height: 40px;
+    font-size: var(--font-input);
+  }
+}
+.reservation-notifications .tag {
+  display: block;
+  width: fit-content;
+  max-width: 100%;
+  margin: 0;
+  padding: 2px var(--space-2);
+  font-size: var(--font-meta);
+  line-height: 1.35;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.reservation-notifications .tag + .tag { margin-top: var(--space-1); }
+@media (max-width: 767px) {
+  #list .reservation-notifications, #reservationHistory .reservation-notifications { grid-column: 1 / -1; }
+  #list .no-notifications, #reservationHistory .no-notifications { display: none; }
+  #reservationsView #list .reservation-notifications { grid-row: 4; }
+  #reservationsView #list tr:has(.reservation-notifications:not(.no-notifications)) .reservation-actions { grid-row: 5; }
 }
