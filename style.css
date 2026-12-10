@@ -772,3 +772,8 @@ textarea.reminder-message:focus { outline: 2px solid var(--brand); outline-offse
   #reservationsView #list .reservation-notifications { grid-row: 4; }
   #reservationsView #list tr:has(.reservation-notifications:not(.no-notifications)) .reservation-actions { grid-row: 5; }
 }
+#phone:focus::placeholder { opacity: 0; }
+.reservation-no-phone svg { vertical-align: -2px; margin-right: var(--space-1); }
+.editor-phone { min-width: 0; }
+#phoneOptional:not([hidden]) { display: flex; align-items: center; gap: var(--space-2); }
+#noPhone { width: auto; margin: 0; accent-color: var(--brand-strong); }

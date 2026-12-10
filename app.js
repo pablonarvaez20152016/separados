@@ -122,31 +122,35 @@ function reminderMessage(record, daysUntilDue) {
   const action = daysUntilDue < 0 ? 'Escríbenos hoy para consultar si aún puedes retirar tus prendas.' :
     '¡Completa tu pago y no pierdas tus prendas!';
   return [
-    'Hola ' + record.client + ', somos *Koquetas Boutique*.',
+    'Hola ' + record.client + ', somos *Koquetas Boutique*. \u{1F496}',
     '⏰ ' + status + '\n▪ Fecha límite: ' + formatCivilDate(record.due) +
       '\n▪ Saldo pendiente: ' + money(balance(record)).replace(/\s/g, ''),
     action,
-    '♡ Guarda nuestro WhatsApp y síguenos en TikTok para conocer nuestras novedades.',
+    '\u{1F495} Guarda nuestro WhatsApp y síguenos en TikTok para conocer nuestras novedades.',
   ].join('\n\n');
 }
 
 function openReminder(record, purpose = 'reminder') {
-  const phone = phoneKey(record.phone);
   const daysUntilDue = remaining(record.due);
-  const expired = daysUntilDue < 0;
   const registration = purpose === 'registration';
-  const message = registration ? registrationMessage(record.client) : reminderMessage(record, daysUntilDue);
-  const link = whatsappLink(phone, message);
-  if (!link) {
+  openWhatsAppDraft({
+    name: record.client, phone: record.phone,
+    title: registration ? 'Confirmar registro del separado' : daysUntilDue < 0 ? 'Notificar separado vencido' : 'Enviar recordatorio',
+    message: registration ? registrationMessage(record.client) : reminderMessage(record, daysUntilDue),
+    onConfirm: () => saveReminder(record, purpose, 'WhatsApp'),
+  });
+}
+
+function openWhatsAppDraft({name, phone, title, message, onConfirm}) {
+  const normalizedPhone = phoneKey(phone);
+  if (!whatsappLink(normalizedPhone, message)) {
     alert('Revisa el teléfono de WhatsApp e incluye el indicativo del país.');
     return;
   }
-
-  pendingReminder = {record, purpose};
-  $('reminderTitle').textContent = registration ? 'Confirmar registro del separado' : expired ? 'Notificar separado vencido' : 'Enviar recordatorio';
-  $('reminderTo').textContent = record.client + ' · ' + phone;
+  pendingReminder = {name, phone: normalizedPhone, onConfirm, copied: false};
+  $('reminderTitle').textContent = title;
+  $('reminderTo').textContent = name + ' · ' + normalizedPhone;
   $('reminderMessage').value = message;
-  $('reminderWhatsApp').href = link;
   $('reminderStatus').textContent = '';
   updateReminderLink();
   $('reminderDialog').showModal();
@@ -165,16 +169,41 @@ function confirmNotification(name, onConfirm) {
 whatsappConfirmation.addEventListener('close', () => { pendingNotificationConfirmation = null; });
 function updateReminderLink() {
   const message = $('reminderMessage').value.trim();
-  const link = pendingReminder && message ? whatsappLink(phoneKey(pendingReminder.record.phone), message) : '';
+  const link = pendingReminder && message
+    ? whatsappLink(pendingReminder.phone, pendingReminder.copied ? '' : message)
+    : '';
   if (link) $('reminderWhatsApp').href = link;
   else $('reminderWhatsApp').removeAttribute('href');
   $('reminderWhatsApp').setAttribute('aria-disabled', String(!link));
   return Boolean(link);
 }
 $('reminderMessage').addEventListener('input', () => {
+  if (pendingReminder) pendingReminder.copied = false;
   updateReminderLink();
   $('reminderStatus').textContent = '';
 });
+$('copyReminderMessage').onclick = async () => {
+  const draft = pendingReminder;
+  const input = $('reminderMessage');
+  const message = input.value.trim();
+  const status = $('reminderStatus');
+  if (!draft || !message) {
+    status.textContent = 'Escribe un mensaje antes de copiarlo.';
+    input.focus();
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(message);
+    if (pendingReminder !== draft || input.value.trim() !== message) return;
+    draft.copied = true;
+    updateReminderLink();
+    status.textContent = 'Mensaje copiado. Abre WhatsApp y pégalo en el chat.';
+  } catch {
+    input.focus();
+    input.select();
+    status.textContent = 'Copia el texto seleccionado y pégalo en WhatsApp.';
+  }
+};
 $('reminderWhatsApp').addEventListener('click', event => {
   if (!updateReminderLink()) {
     event.preventDefault();
@@ -182,8 +211,10 @@ $('reminderWhatsApp').addEventListener('click', event => {
     $('reminderMessage').focus();
     return;
   }
-  const {record, purpose} = pendingReminder;
-  confirmNotification(record.client, () => saveReminder(record, purpose, 'WhatsApp'));
+  const {name, onConfirm} = pendingReminder;
+  pendingReminder = null;
+  $('reminderDialog').close();
+  confirmNotification(name, onConfirm);
 });
 
 async function saveReminder(record, purpose, channel) {
@@ -436,7 +467,8 @@ function phoneKey(value) {
 
 function whatsappLink(phone, message) {
   if (!/^\+[1-9]\d{6,14}$/.test(phone) && !/^57\d{10}$/.test(phone)) return '';
-  return 'https://wa.me/' + phone.replace(/^\+/, '') + '?text=' + encodeURIComponent(message);
+  const chat = 'https://wa.me/' + phone.replace(/^\+/, '');
+  return message ? chat + '?text=' + encodeURIComponent(message) : chat;
 }
 
 const storeTikTok = 'https://www.tiktok.com/@koquetas_boutique4';
@@ -451,16 +483,20 @@ function whatsappMessageLink(phone, message, label, attributes = '') {
 
 function registrationMessage(name) {
   return [
-    'Hola ' + name + ', ¡gracias por elegir *Koquetas Boutique*! ♡',
+    'Hola ' + name + ', ¡gracias por elegir *Koquetas Boutique*! \u{1F496}',
     '¡Tus prendas favoritas te esperan!',
-    '♡ Guarda nuestro WhatsApp y síguenos en TikTok para descubrir nuevos modelos y novedades.',
+    '\u{1F495} Guarda nuestro WhatsApp y síguenos en TikTok para descubrir nuevos modelos y novedades.',
     storeTikTok,
   ].join('\n\n');
 }
 
 function socialInvitationMessage(name) {
-  return 'Hola ' + name + ', somos *Koquetas Boutique*. ♡\n\n' +
-    '♡ Guarda nuestro WhatsApp y síguenos en TikTok para descubrir nuevos modelos y novedades.\n\n' + storeTikTok;
+  return 'Hola ' + name + ', somos *Koquetas Boutique*. \u{1F496}\n\n' +
+    '\u{1F495} Guarda nuestro WhatsApp y síguenos en TikTok para descubrir nuevos modelos y novedades.\n\n' + storeTikTok;
+}
+
+function openSocialInvitation(name, phone, onConfirm) {
+  openWhatsAppDraft({name, phone, title: 'Invitar a redes', message: socialInvitationMessage(name), onConfirm});
 }
 
 function socialInvitationLink(name, phone, index) {
@@ -972,6 +1008,13 @@ $('initial').addEventListener('keydown', event => {
   if (!event.repeat) $('editForm').requestSubmit();
 });
 
+$('noPhone').onchange = () => {
+  const phone = $('phone');
+  phone.disabled = $('noPhone').checked;
+  if (phone.disabled) phone.value = '';
+  else phone.focus();
+};
+
 function openEditor(record = null) {
   $('editForm').reset();
   resetClientMatch();
@@ -979,6 +1022,9 @@ function openEditor(record = null) {
   $('editId').value = record?.id || '';
   $('client').value = record?.client || '';
   $('phone').value = record?.phone || '';
+  $('phoneOptional').hidden = !record;
+  $('noPhone').checked = Boolean(record && !record.phone);
+  $('phone').disabled = $('noPhone').checked;
   const dateLocked = Boolean(record?.extensions?.length);
   $('startDate').value = record ? record.createdDate || '' : dateString(new Date());
   $('startDate').disabled = dateLocked;
@@ -1052,7 +1098,7 @@ $('editForm').onsubmit = async event => {
   const row = {
     id: old?.id || crypto.randomUUID(),
     client: $('client').value.trim(),
-    phone: $('phone').value.trim(),
+    phone: $('noPhone').checked ? '' : $('phone').value.trim(),
     description: [...new Set(garments.map(item => item.description))].join(', '),
     brand: [...new Set(garments.map(item => item.brand).filter(Boolean))].join(', '),
     garments: [...garments],
@@ -1064,8 +1110,8 @@ $('editForm').onsubmit = async event => {
     total,
     payments: old ? old.payments : paid ? [{amount: paid, note: 'Abono inicial', seller, date: new Date().toISOString()}] : [],
   };
-  if (!row.client || !row.phone) {
-    error.textContent = 'Completa el nombre y el teléfono.';
+  if (!row.client) {
+    error.textContent = 'Completa el nombre de la clienta.';
     return;
   }
 
@@ -1096,7 +1142,7 @@ let manualEvidence = [];
 function notificationsForReservation(record) {
   return notifications.filter(entry => {
     if (entry.reservationId) return entry.reservationId === record.id;
-    return entry.description === record.description && entry.due === record.due &&
+    return Boolean(record.phone && entry.phone) && entry.description === record.description && entry.due === record.due &&
       contactKey(entry.client, entry.phone) === contactKey(record.client, record.phone);
   });
 }
@@ -1117,7 +1163,9 @@ function notificationCell(record) {
     counts.set(type, (counts.get(type) || 0) + 1);
   }
   const labels = [...counts].map(([type, count]) => '<span class="tag">' + type + (count > 1 ? ' ×' + count : '') + '</span>').join('');
-  return tableCell('Notificaciones', labels || '—', 'reservation-notifications' + (labels ? '' : ' no-notifications'));
+  const missingPhone = !record.phone?.trim() ? '<span class="tag reservation-no-phone"><svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h4l2 5-3 2a12 12 0 0 0 5 5l2-3 5 2v4a2 2 0 0 1-2 2A17 17 0 0 1 3 5a2 2 0 0 1 2-2z"/></svg>Sin número</span>' : '';
+  const content = missingPhone + labels;
+  return tableCell('Notificaciones', content || '—', 'reservation-notifications' + (content ? '' : ' no-notifications'));
 }
 
 function reservationNotifications(record) {
@@ -1300,11 +1348,8 @@ $('deleteReservationForm').onsubmit = async event => {
   }
 };
 
-async function inviteReservationToSocial(record) {
-  const link = whatsappLink(phoneKey(record.phone), socialInvitationMessage(record.client));
-  if (!link) return;
-  window.open(link, '_blank', 'noopener,noreferrer');
-  confirmNotification(record.client, () => saveSocialNotification(record));
+function inviteReservationToSocial(record) {
+  openSocialInvitation(record.client, record.phone, () => saveSocialNotification(record));
 }
 
 async function saveSocialNotification(record, purpose = 'social') {
@@ -1334,7 +1379,8 @@ document.addEventListener('click', event => {
   } else {
     const contact = contacts[Number(link.dataset.notifyContact)];
     if (!contact) return;
-    confirmNotification(contact.name, async () => {
+    event.preventDefault();
+    openSocialInvitation(contact.name, contact.phone, async () => {
       const previous = {socialSentAt: contact.socialSentAt, socialSentBy: contact.socialSentBy};
       contact.socialSentAt = new Date().toISOString();
       contact.socialSentBy = seller;
@@ -1351,8 +1397,9 @@ function reservationActionAllowed(record, action) {
   const active = !isHistorical(record);
   switch (action) {
     case 'details': return true;
-    case 'social': return Boolean(whatsappLink(phoneKey(record.phone), 'redes'));
-    case 'pay': case 'reminder': case 'registration': case 'edit': case 'delete': case 'extend': return active;
+    case 'social': return Boolean(whatsappLink(phoneKey(record.phone), ''));
+    case 'reminder': case 'registration': return active && Boolean(whatsappLink(phoneKey(record.phone), ''));
+    case 'pay': case 'edit': case 'delete': case 'extend': return active;
     case 'nonPickup': return active && canMarkNonPickup(record);
     case 'purge': return isHistorical(record);
     default: return false;
@@ -1409,7 +1456,7 @@ document.addEventListener('click', event => {
     reservationMenu.style.setProperty('--menu-columns', Math.max(1, Math.min(4, availableOptions.length)));
     reservationMenu.innerHTML = '<div class="reservation-menu-grid">' + availableOptions.map(([action, label, paths]) => {
       return '<span class="reservation-menu-option"><button type="button" data-action="' + action + '" data-id="' + escapeHTML(record.id) + '"' + ' class="' + (['nonPickup','delete'].includes(action) ? 'destructive' : '') + '"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">' + paths + '</svg><span>' + label + '</span></button></span>';
-    }).join('') + '</div>' + (historyState(record) === 'withdrawn' && isHistorical(record) ? '<div class="reservation-menu-footer">' + purchaseThankYouLink(record) + '</div>' : '') + (record.deletedAt ? '<div class="reservation-menu-footer"><button type="button" class="secondary" data-action="purge" data-id="' + escapeHTML(record.id) + '">Eliminar definitivamente</button></div>' : '');
+    }).join('') + '</div>' + (historyState(record) === 'withdrawn' && isHistorical(record) && whatsappLink(phoneKey(record.phone), '') ? '<div class="reservation-menu-footer">' + purchaseThankYouLink(record) + '</div>' : '') + (record.deletedAt ? '<div class="reservation-menu-footer"><button type="button" class="secondary" data-action="purge" data-id="' + escapeHTML(record.id) + '">Eliminar definitivamente</button></div>' : '');
     reservationMenu.hidden = false;
     trigger.setAttribute('aria-expanded', 'true');
     positionReservationMenu();
