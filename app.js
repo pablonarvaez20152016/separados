@@ -1,4 +1,4 @@
-﻿'use strict';
+'use strict';
 const $ = id => document.getElementById(id), storageKey = 'separados.v1', enc = new TextEncoder(), dec = new TextDecoder();
 let data = [], contacts = [], notifications = [], activity = [], storeLogo = '', seller = '', key = null, salt = null, recoveryKey = null, paymentId = null, extensionId = null;
 function b64(value) {
@@ -1041,7 +1041,7 @@ function openEditor(record = null) {
   $('editor').showModal();
 }
 $('newBtn').onclick = () => openEditor();
-const paymentExtensionDays = 15;
+const suggestedPaymentExtensionDays = 5;
 
 function dueFromStart(startDate, record) {
   if (record && (!startDate || record.createdDate === startDate)) return record.due;
@@ -1391,7 +1391,7 @@ document.addEventListener('click', event => {
   }
 });
 
-async function handleReservationAction(e){const b=e.target.closest('button[data-action]');if(!b)return;const r=data.find(x=>x.id===b.dataset.id);if(!r)return;const action=b.dataset.action;if(b.disabled || !reservationActionAllowed(r, action))return;if(action==='nonPickup'){openNonPickup(r);return;}switch(action){case 'social':await inviteReservationToSocial(r);break;case 'pay':paymentId=r.id;$('paymentForm').reset();$('paymentAmount').value=formatPesos(String(balance(r)));$('paymentInfo').textContent=`${r.client} · Saldo: ${money(balance(r))}`;$('paymentError').textContent='';$('paymentDialog').showModal();break;case 'extend':extensionId=r.id;$('extensionDate').value=addDays(r.due,15);$('extensionDate').min=addDays(r.due,1);$('extensionReason').value='';$('extensionInfo').textContent=`${r.client} · Vencimiento actual: ${r.due}. Se sugieren 15 días más.`;$('extensionError').textContent='';$('extensionDialog').showModal();break;case 'details':openReservationDetail(r);break;case 'reminder':openReminder(r);break;case 'registration':openReminder(r,'registration');break;case 'edit':openEditor(r);break;case 'delete':await removeReservation(r,false);break;case 'purge':await removeReservation(r,true);break;} }
+async function handleReservationAction(e){const b=e.target.closest('button[data-action]');if(!b)return;const r=data.find(x=>x.id===b.dataset.id);if(!r)return;const action=b.dataset.action;if(b.disabled || !reservationActionAllowed(r, action))return;if(action==='nonPickup'){openNonPickup(r);return;}switch(action){case 'social':await inviteReservationToSocial(r);break;case 'pay':openPayment(r);break;case 'extend':extensionId=r.id;$('extensionDate').value=addDays(r.due,15);$('extensionDate').min=addDays(r.due,1);$('extensionReason').value='';$('extensionInfo').textContent=`${r.client} · Vencimiento actual: ${r.due}. Se sugieren 15 días más.`;$('extensionError').textContent='';$('extensionDialog').showModal();break;case 'details':openReservationDetail(r);break;case 'reminder':openReminder(r);break;case 'registration':openReminder(r,'registration');break;case 'edit':openEditor(r);break;case 'delete':await removeReservation(r,false);break;case 'purge':await removeReservation(r,true);break;} }
 // One policy shared by rendering and delegated action dispatch.
 function reservationActionAllowed(record, action) {
   const active = !isHistorical(record);
@@ -1527,6 +1527,15 @@ $('extensionForm').onsubmit = async event => {
   render();
 };
 
+function openPayment(record) {
+  paymentId = record.id;
+  $('paymentForm').reset();
+  $('paymentAmount').value = formatPesos(String(balance(record)));
+  $('paymentInfo').textContent = `${record.client} · Saldo: ${money(balance(record))} · Vence: ${formatCivilDate(record.due)}`;
+  $('paymentDue').value = addDays(record.due, suggestedPaymentExtensionDays);
+  $('paymentError').textContent = '';
+  $('paymentDialog').showModal();
+}
 $('paymentForm').onsubmit = async event => {
   event.preventDefault();
   const button = $('paymentForm').querySelector('button[type="submit"], .actions button:not([type])');
@@ -1540,15 +1549,21 @@ $('paymentForm').onsubmit = async event => {
   }
   const previousPayments = record.payments;
   const previousDue = record.due;
-  const nextDue = addDays(previousDue, paymentExtensionDays);
+  const nextDue = $('paymentDue').value || previousDue;
+  if (!validContactDate(nextDue)) {
+    error.textContent = 'Ingresa una fecha de vencimiento válida.';
+    $('paymentDue').focus();
+    return;
+  }
   record.payments = [...previousPayments, {
     amount, note: $('paymentNote').value.trim(), seller, date: new Date().toISOString(),
-    extensionDays: paymentExtensionDays,
+    extensionDays: remaining(nextDue) - remaining(previousDue),
   }];
   record.due = nextDue;
   button.disabled = true;
   try {
-    await save('Abono registrado', reservationLabel(record) + ' · ' + money(amount) + ' · Nuevo vencimiento ' + formatCivilDate(nextDue));
+    const dueChange = nextDue === previousDue ? '' : ' · Nuevo vencimiento ' + formatCivilDate(nextDue);
+    await save('Abono registrado', reservationLabel(record) + ' · ' + money(amount) + dueChange);
   } catch {
     record.payments = previousPayments;
     record.due = previousDue;
