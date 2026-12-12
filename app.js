@@ -1456,7 +1456,7 @@ document.addEventListener('click', event => {
     reservationMenu.style.setProperty('--menu-columns', Math.max(1, Math.min(4, availableOptions.length)));
     reservationMenu.innerHTML = '<div class="reservation-menu-grid">' + availableOptions.map(([action, label, paths]) => {
       return '<span class="reservation-menu-option"><button type="button" data-action="' + action + '" data-id="' + escapeHTML(record.id) + '"' + ' class="' + (['nonPickup','delete'].includes(action) ? 'destructive' : '') + '"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">' + paths + '</svg><span>' + label + '</span></button></span>';
-    }).join('') + '</div>' + (historyState(record) === 'withdrawn' && isHistorical(record) && whatsappLink(phoneKey(record.phone), '') ? '<div class="reservation-menu-footer">' + purchaseThankYouLink(record) + '</div>' : '') + (record.deletedAt ? '<div class="reservation-menu-footer"><button type="button" class="secondary" data-action="purge" data-id="' + escapeHTML(record.id) + '">Eliminar definitivamente</button></div>' : '');
+    }).join('') + '</div>' + (historyState(record) === 'withdrawn' && isHistorical(record) && whatsappLink(phoneKey(record.phone), '') ? '<div class="reservation-menu-footer">' + purchaseThankYouLink(record) + '</div>' : '') + (reservationActionAllowed(record, 'purge') ? '<div class="reservation-menu-footer"><button type="button" class="secondary" data-action="purge" data-id="' + escapeHTML(record.id) + '">Eliminar definitivamente</button></div>' : '');
     reservationMenu.hidden = false;
     trigger.setAttribute('aria-expanded', 'true');
     positionReservationMenu();
