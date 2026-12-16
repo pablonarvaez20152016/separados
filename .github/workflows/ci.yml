@@ -4,7 +4,7 @@ name: CI educativo
 # Eventos que ponen en marcha el pipeline.
 on:
   push:
-    branches: [developer, main]
+    branches: [developer, develop, main]
   pull_request:
     branches: [main]
   workflow_dispatch:
