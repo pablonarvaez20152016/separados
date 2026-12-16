@@ -97,6 +97,39 @@ vuelve a developer. Podrás comparar las dos ejecuciones y sus logs.
 
 ## Límites: CI, protección y despliegue son cosas distintas
 
+### Si falla el pipeline, ¿se impide el merge con main?
+
+**El pipeline por sí solo no bloquea el merge.** Un resultado rojo comunica que
+una comprobación falló. Para convertirlo en una condición obligatoria de fusión,
+hay que configurar la protección de la rama en GitHub. No se debe asumir que esa
+protección existe por tener un archivo de workflow en el repositorio.
+
+| Situación | Qué ocurre |
+|---|---|
+| CI falla sin protección obligatoria | Se informa el fallo, pero aún podría hacerse merge con main. |
+| CI falla y su check es obligatorio | El PR queda bloqueado para quienes están sujetos a esa regla. |
+| CI pasa y su check es obligatorio | Se cumple esa condición; todavía pueden faltar revisiones u otros requisitos. |
+| CI pasa sin auto-merge | No se fusiona solo: alguien debe autorizar y realizar la integración. |
+
+Para exigirlo en `main`, configurar una regla de protección o ruleset que:
+
+1. Exija un pull request antes de integrar cambios.
+2. Exija que pase el check **Verificar sintaxis y formatos**.
+3. Limite las excepciones o permisos de bypass para que no se omitan esas condiciones.
+
+Una protección exclusiva de pull requests no garantiza el bloqueo si se permiten
+escrituras directas o excepciones que la eludan. El auto-merge es otra configuración:
+sirve para fusionar cuando se cumplan las condiciones, no sustituye las condiciones.
+
+En la integración anterior de `develop` hacia `main`, el asistente comprobó que CI
+terminara correctamente y luego ejecutó la integración. Fue una comprobación dentro
+de esa operación, **no un bloqueo permanente configurado por el pipeline**.
+
+Esta explicación documenta el comportamiento y la configuración necesaria; no
+activa protección, auto-merge ni cambios en GitHub Pages.
+
+### Relación con publicación
+
 - Este workflow informa resultados, pero no impide fusiones por sí solo.
 - Para bloquear main con pruebas fallidas hace falta configurar protección o un
   ruleset que exija este check. Eso todavía no está configurado por esta tarea.

@@ -45,3 +45,8 @@ Para salir, pulsa **Salir**. El nombre sugerido comienza con la fecha local de C
 ## Pipeline educativo
 
 Consulta [la guia de GitHub Actions](docs/PIPELINE_EDUCATIVO.md) para entender las verificaciones automaticas. Este pipeline de CI no fusiona ni despliega cambios.
+
+Un pipeline fallido tampoco bloquea el merge por sí solo: para impedirlo hay que
+proteger `main`, exigir pull requests y el check **Verificar sintaxis y formatos**,
+y restringir las excepciones. La guía explica esta diferencia y la relación con
+el despliegue independiente de GitHub Pages.
