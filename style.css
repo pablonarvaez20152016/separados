@@ -485,7 +485,11 @@ body:has(dialog[open]) { overflow: hidden; }
 .contact-created { display: block; font-weight: 500; }
 #contactSelectionCount { font-size: .82rem; color: var(--text-muted); }
 #contactsExport:disabled, #clearContactSelection:disabled { opacity: .55; cursor: default; }
-.history-filter { max-width: 220px; }
+#historyView .history-summary { grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr)); }
+#historyView .history-summary .card:last-child { grid-column: auto; }
+.history-filters { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-block: var(--space-3); }
+.history-filter { flex: 1 1 140px; max-width: 220px; margin: 0; }
+.history-total strong { display: block; overflow-wrap: anywhere; }
 #nonPickupForm textarea { display: block; width: 100%; margin-top: 6px; padding: 8px; border: 1px solid var(--border); border-radius: 8px; font: inherit; resize: vertical; }
 #nonPickupForm textarea:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 #nonPickupForm h3, .non-pickup-detail h3 { font-size: 1rem; }
@@ -503,11 +507,11 @@ body:has(dialog[open]) { overflow: hidden; }
 .store-logo-preview { display: block; width: min(220px, 100%); height: 92px; margin: 12px 0; object-fit: contain; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-muted); padding: 8px; }
 .balance-heading { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px; }
 .balance-heading > span { white-space: nowrap; }
-#toggleBalance { display: grid; justify-self: end; place-items: center; width: 34px; height: 34px; padding: 0; }
-#toggleBalance[aria-pressed="false"] .balance-slash { display: none; }
+:is(#toggleBalance, #toggleHistoryTotal) { display: grid; justify-self: end; place-items: center; width: 34px; height: 34px; padding: 0; }
+:is(#toggleBalance, #toggleHistoryTotal)[aria-pressed="false"] .balance-slash { display: none; }
 @media (max-width: 767px) {
   .sidebar > button, #app.sidebar-collapsed .sidebar > button { font-size: .63rem; }
-  #toggleBalance { width: 40px; height: 40px; }
+  :is(#toggleBalance, #toggleHistoryTotal) { width: 40px; height: 40px; }
   .mobile-table .contact-actions { grid-column: 1 / -1; }
   .contact-actions .buttons :is(button, .social-link) { min-height: 40px; }
 }

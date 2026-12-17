@@ -130,28 +130,54 @@ function reminderMessage(record, daysUntilDue) {
   ].join('\n\n');
 }
 
-function openReminder(record, purpose = 'reminder') {
-  const daysUntilDue = remaining(record.due);
-  const registration = purpose === 'registration';
-  openWhatsAppDraft({
-    name: record.client, phone: record.phone,
-    title: registration ? 'Confirmar registro del separado' : daysUntilDue < 0 ? 'Notificar separado vencido' : 'Enviar recordatorio',
-    message: registration ? registrationMessage(record.client) : reminderMessage(record, daysUntilDue),
-    onConfirm: () => saveReminder(record, purpose, 'WhatsApp'),
-  });
+function openReservationNotification(record) {
+  const drafts = {
+    reminder: {
+      message: reminderMessage(record, remaining(record.due)),
+      onConfirm: () => saveReminder(record, 'reminder', 'WhatsApp'),
+    },
+    thanks: {
+      message: purchaseThankYouMessage(record.client),
+      onConfirm: () => saveSocialNotification(record, 'thanks'),
+    },
+    social: {
+      message: socialInvitationMessage(record.client),
+      onConfirm: () => saveSocialNotification(record),
+    },
+  };
+  const type = $('reservationNotificationType');
+  type.value = 'reminder';
+  openWhatsAppDraft({name: record.client, phone: record.phone, title: 'Notificar',
+    ...drafts.reminder, pasteOnly: true});
+  $('reservationNotificationChoice').hidden = false;
+
+  let current = type.value;
+  type.onchange = () => {
+    if (!pendingReminder) return;
+    drafts[current].message = $('reminderMessage').value;
+    current = type.value;
+    const draft = drafts[current];
+    $('reminderMessage').value = draft.message;
+    pendingReminder.onConfirm = draft.onConfirm;
+    pendingReminder.copied = false;
+    $('reminderStatus').textContent = 'Copia el mensaje y pégalo en WhatsApp.';
+    updateReminderLink();
+  };
 }
 
-function openWhatsAppDraft({name, phone, title, message, onConfirm}) {
+function openWhatsAppDraft({name, phone, title, message, onConfirm, pasteOnly = false}) {
   const normalizedPhone = phoneKey(phone);
   if (!whatsappLink(normalizedPhone, message)) {
     alert('Revisa el teléfono de WhatsApp e incluye el indicativo del país.');
     return;
   }
-  pendingReminder = {name, phone: normalizedPhone, onConfirm, copied: false};
+  pendingReminder = {name, phone: normalizedPhone, onConfirm, pasteOnly, copied: false};
+  $('reservationNotificationChoice').hidden = true;
+  $('reservationNotificationType').onchange = null;
   $('reminderTitle').textContent = title;
   $('reminderTo').textContent = name + ' · ' + normalizedPhone;
   $('reminderMessage').value = message;
-  $('reminderStatus').textContent = '';
+  $('reminderStatus').textContent = pasteOnly ? 'Copia el mensaje y pégalo en WhatsApp.' : '';
   updateReminderLink();
   $('reminderDialog').showModal();
 }
@@ -170,7 +196,7 @@ whatsappConfirmation.addEventListener('close', () => { pendingNotificationConfir
 function updateReminderLink() {
   const message = $('reminderMessage').value.trim();
   const link = pendingReminder && message
-    ? whatsappLink(pendingReminder.phone, pendingReminder.copied ? '' : message)
+    ? whatsappLink(pendingReminder.phone, (pendingReminder.pasteOnly || pendingReminder.copied) ? '' : message)
     : '';
   if (link) $('reminderWhatsApp').href = link;
   else $('reminderWhatsApp').removeAttribute('href');
@@ -272,6 +298,60 @@ function historyState(record) {
   return record.total > 0 ? 'withdrawn' : 'zero';
 }
 
+const historyMonthField = $('historyMonth');
+const historyTotalToggle = $('toggleHistoryTotal');
+const historyMonthParts = new Intl.DateTimeFormat(regionalProfile.locale, {
+  year: 'numeric', month: '2-digit', timeZone: regionalProfile.timeZone,
+});
+const historyMonthLabel = new Intl.DateTimeFormat(regionalProfile.locale, {
+  year: 'numeric', month: 'long', timeZone: 'UTC',
+});
+let historyTotalVisible = false;
+
+function historyMonthKey(record) {
+  const date = historicalDate(record);
+  if (validContactDate(date)) return date.slice(0, 7);
+  const timestamp = new Date(date);
+  if (!date || Number.isNaN(timestamp.getTime())) return '';
+  const parts = historyMonthParts.formatToParts(timestamp);
+  return parts.find(part => part.type === 'year').value + '-' + parts.find(part => part.type === 'month').value;
+}
+
+function renderHistoryTotal(records) {
+  $('historyTotal').textContent = historyTotalVisible ? money(records.reduce((sum, record) => sum + record.total, 0)) : '****';
+  const label = historyTotalVisible ? 'Ocultar total del histórico' : 'Mostrar total del histórico';
+  historyTotalToggle.setAttribute('aria-pressed', String(historyTotalVisible));
+  historyTotalToggle.setAttribute('aria-label', label);
+  historyTotalToggle.title = label;
+}
+
+function renderHistory() {
+  const records = data.filter(isHistorical);
+  const months = [...new Set(records.map(historyMonthKey).filter(Boolean))].sort().reverse();
+  const previousMonth = historyMonthField.value;
+  historyMonthField.replaceChildren(new Option('Todos los meses', ''), ...months.map(month =>
+    new Option(historyMonthLabel.format(new Date(month + '-01T00:00:00Z')), month)));
+  if (months.includes(previousMonth)) historyMonthField.value = previousMonth;
+  const month = historyMonthField.value;
+  const state = $('historyState').value;
+  const history = records.filter(record => (!state || historyState(record) === state) &&
+    (!month || historyMonthKey(record) === month))
+    .sort((a, b) => historicalDate(b).localeCompare(historicalDate(a)));
+  renderHistoryTotal(history);
+  $('historyCount').textContent = formatInteger(history.length);
+  $('historyWithdrawnCount').textContent = formatInteger(history.filter(record => historyState(record) === 'withdrawn').length);
+  $('historyNonPickupCount').textContent = formatInteger(history.filter(record => historyState(record) === 'nonPickup').length);
+  $('reservationHistory').innerHTML = reservationRows(history, true) ||
+    emptyTableRow(9, (state || month) ? 'No hay separados con estos filtros.' : 'Aún no hay separados en Histórico.');
+}
+
+historyMonthField.onchange = renderHistory;
+$('historyState').onchange = renderHistory;
+historyTotalToggle.onclick = () => {
+  historyTotalVisible = !historyTotalVisible;
+  renderHistory();
+};
+
 let listQuickFilter = 'all';
 const listMobileViewport = matchMedia('(max-width: 767px)');
 function matchesListQuickFilter(record) {
@@ -326,18 +406,13 @@ function render() {
   const rows = active.filter(record => (
     [record.client, record.phone, record.description, record.brand].join(' ').toLocaleLowerCase().includes(query)
   ) && matchesListQuickFilter(record)).sort((a, b) => a.due.localeCompare(b.due));
-  const filter = $('historyState').value;
-  const history = data.filter(record => isHistorical(record) && (!filter || historyState(record) === filter))
-    .sort((a, b) => historicalDate(b).localeCompare(historicalDate(a)));
   const activeIds = new Set(active.map(record => String(record.id)));
   for (const id of selectedReservations) if (!activeIds.has(id)) selectedReservations.delete(id);
   $('list').innerHTML = reservationRows(rows) || emptyTableRow(9, 'No hay separados que coincidan.');
   updateSearchClear('search');
   updateReservationSelection();
-  $('reservationHistory').innerHTML = reservationRows(history, true) ||
-    emptyTableRow(9, filter ? 'No hay separados con este estado.' : 'Aún no hay separados en Histórico.');
+  renderHistory();
 }
-$('historyState').onchange = render;
 
 function reservationRows(records, historical = false) {
   return records.map(record => {
@@ -503,11 +578,16 @@ function socialInvitationLink(name, phone, index) {
   return whatsappMessageLink(phone, socialInvitationMessage(name), 'Invitar a redes', index === undefined ? '' : 'data-notify-contact="' + index + '"');
 }
 
-function purchaseThankYouLink(record) {
-  const message = registrationMessage(record.client)
-    .replace('¡Tus prendas favoritas te esperan!',
-      '✓ Tu separado ha sido retirado.\n\n¡Gracias por tu compra! Esperamos que disfrutes tus prendas.');
-  return whatsappMessageLink(record.phone, message, 'Agradecer compra', 'data-notify-reservation="' + escapeHTML(record.id) + '"');
+function purchaseThankYouMessage(name, withdrawn = false) {
+  const thanks = '¡Gracias por tu compra! Esperamos que disfrutes tus prendas.';
+  return registrationMessage(name).replace('¡Tus prendas favoritas te esperan!',
+    withdrawn ? '✓ Tu separado ha sido retirado.\n\n' + thanks : thanks);
+}
+
+function openPurchaseThankYou(record) {
+  openWhatsAppDraft({name: record.client, phone: record.phone, title: 'Agradecer compra',
+    message: purchaseThankYouMessage(record.client, true),
+    pasteOnly: true, onConfirm: () => saveSocialNotification(record, 'thanks')});
 }
 
 function contactKey(name, phone) {
@@ -712,6 +792,8 @@ function locked() {
   closeReservationMenu();
   balanceVisible = false;
   renderBalance([]);
+  historyTotalVisible = false;
+  renderHistoryTotal([]);
   setSettingsOpen(false);
   showView('reservationsView');
   $('authForm').reset();
@@ -1371,34 +1453,30 @@ async function saveSocialNotification(record, purpose = 'social') {
 
 
 document.addEventListener('click', event => {
-  const link = event.target.closest('a[data-notify-contact], a[data-notify-reservation]');
+  const link = event.target.closest('a[data-notify-contact]');
   if (!link) return;
-  if (link.dataset.notifyReservation !== undefined) {
-    const record = data.find(item => item.id === link.dataset.notifyReservation);
-    if (record) confirmNotification(record.client, () => saveSocialNotification(record, 'thanks'));
-  } else {
-    const contact = contacts[Number(link.dataset.notifyContact)];
-    if (!contact) return;
-    event.preventDefault();
-    openSocialInvitation(contact.name, contact.phone, async () => {
-      const previous = {socialSentAt: contact.socialSentAt, socialSentBy: contact.socialSentBy};
-      contact.socialSentAt = new Date().toISOString();
-      contact.socialSentBy = seller;
-      try { await save('Invitacion a redes confirmada', contact.name); }
-      catch (error) { Object.assign(contact, previous); throw error; }
-      renderContacts();
-    });
-  }
+  const contact = contacts[Number(link.dataset.notifyContact)];
+  if (!contact) return;
+  event.preventDefault();
+  openSocialInvitation(contact.name, contact.phone, async () => {
+    const previous = {socialSentAt: contact.socialSentAt, socialSentBy: contact.socialSentBy};
+    contact.socialSentAt = new Date().toISOString();
+    contact.socialSentBy = seller;
+    try { await save('Invitacion a redes confirmada', contact.name); }
+    catch (error) { Object.assign(contact, previous); throw error; }
+    renderContacts();
+  });
 });
 
-async function handleReservationAction(e){const b=e.target.closest('button[data-action]');if(!b)return;const r=data.find(x=>x.id===b.dataset.id);if(!r)return;const action=b.dataset.action;if(b.disabled || !reservationActionAllowed(r, action))return;if(action==='nonPickup'){openNonPickup(r);return;}switch(action){case 'social':await inviteReservationToSocial(r);break;case 'pay':openPayment(r);break;case 'extend':extensionId=r.id;$('extensionDate').value=addDays(r.due,15);$('extensionDate').min=addDays(r.due,1);$('extensionReason').value='';$('extensionInfo').textContent=`${r.client} · Vencimiento actual: ${r.due}. Se sugieren 15 días más.`;$('extensionError').textContent='';$('extensionDialog').showModal();break;case 'details':openReservationDetail(r);break;case 'reminder':openReminder(r);break;case 'registration':openReminder(r,'registration');break;case 'edit':openEditor(r);break;case 'delete':await removeReservation(r,false);break;case 'purge':await removeReservation(r,true);break;} }
+async function handleReservationAction(e){const b=e.target.closest('button[data-action]');if(!b)return;const r=data.find(x=>x.id===b.dataset.id);if(!r)return;const action=b.dataset.action;if(b.disabled || !reservationActionAllowed(r, action))return;if(action==='nonPickup'){openNonPickup(r);return;}switch(action){case 'thanks':openPurchaseThankYou(r);break;case 'social':await inviteReservationToSocial(r);break;case 'pay':openPayment(r);break;case 'extend':extensionId=r.id;$('extensionDate').value=addDays(r.due,15);$('extensionDate').min=addDays(r.due,1);$('extensionReason').value='';$('extensionInfo').textContent=`${r.client} · Vencimiento actual: ${r.due}. Se sugieren 15 días más.`;$('extensionError').textContent='';$('extensionDialog').showModal();break;case 'details':openReservationDetail(r);break;case 'notify':openReservationNotification(r);break;case 'edit':openEditor(r);break;case 'delete':await removeReservation(r,false);break;case 'purge':await removeReservation(r,true);break;} }
 // One policy shared by rendering and delegated action dispatch.
 function reservationActionAllowed(record, action) {
   const active = !isHistorical(record);
   switch (action) {
     case 'details': return true;
-    case 'social': return Boolean(whatsappLink(phoneKey(record.phone), ''));
-    case 'reminder': case 'registration': return active && Boolean(whatsappLink(phoneKey(record.phone), ''));
+    case 'social': return !active && Boolean(whatsappLink(phoneKey(record.phone), ''));
+    case 'thanks': return !active && historyState(record) === 'withdrawn' && Boolean(whatsappLink(phoneKey(record.phone), ''));
+    case 'notify': return active && Boolean(whatsappLink(phoneKey(record.phone), ''));
     case 'pay': case 'edit': case 'delete': case 'extend': return active;
     case 'nonPickup': return active && canMarkNonPickup(record);
     case 'purge': return isHistorical(record);
@@ -1414,8 +1492,7 @@ reservationMenu.hidden = true;
 document.body.append(reservationMenu);
 let reservationMenuTrigger = null;
 const reservationMenuOptions = [
-  ['reminder', 'Notificar', '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/>'],
-  ['registration', 'Confirmar registro', '<path d="M5 12l4 4L19 6"/>'],
+  ['notify', 'Notificar', '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/>'],
   ['extend', 'Extender', '<path d="M8 2v4m8-4v4M3 10h18M16 16v6m-3-3h6"/><path d="M10 22H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v6"/>'],
   ['edit', 'Editar', '<path d="m16 3 5 5M4 16 17 3a2.1 2.1 0 0 1 3 3L7 19l-4 1z"/>'],
   ['social', 'Redes', '<circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 10.5 6.8-4m-6.8 7 6.8 4"/>'],
@@ -1456,7 +1533,7 @@ document.addEventListener('click', event => {
     reservationMenu.style.setProperty('--menu-columns', Math.max(1, Math.min(4, availableOptions.length)));
     reservationMenu.innerHTML = '<div class="reservation-menu-grid">' + availableOptions.map(([action, label, paths]) => {
       return '<span class="reservation-menu-option"><button type="button" data-action="' + action + '" data-id="' + escapeHTML(record.id) + '"' + ' class="' + (['nonPickup','delete'].includes(action) ? 'destructive' : '') + '"><svg aria-hidden="true" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">' + paths + '</svg><span>' + label + '</span></button></span>';
-    }).join('') + '</div>' + (historyState(record) === 'withdrawn' && isHistorical(record) && whatsappLink(phoneKey(record.phone), '') ? '<div class="reservation-menu-footer">' + purchaseThankYouLink(record) + '</div>' : '') + (reservationActionAllowed(record, 'purge') ? '<div class="reservation-menu-footer"><button type="button" class="secondary" data-action="purge" data-id="' + escapeHTML(record.id) + '">Eliminar definitivamente</button></div>' : '');
+    }).join('') + '</div>' + (reservationActionAllowed(record, 'thanks') ? '<div class="reservation-menu-footer"><button type="button" class="secondary" data-action="thanks" data-id="' + escapeHTML(record.id) + '">Agradecer compra</button></div>' : '') + (reservationActionAllowed(record, 'purge') ? '<div class="reservation-menu-footer"><button type="button" class="secondary" data-action="purge" data-id="' + escapeHTML(record.id) + '">Eliminar definitivamente</button></div>' : '');
     reservationMenu.hidden = false;
     trigger.setAttribute('aria-expanded', 'true');
     positionReservationMenu();
