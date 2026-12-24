@@ -1,4 +1,5 @@
 # Estándar de interfaces y presentación de datos
+
 **Versión 1.1 · Aplicaciones administrativas y comerciales · Independiente de la tecnología**
 
 ## 1. Alcance y reglas de aplicación
