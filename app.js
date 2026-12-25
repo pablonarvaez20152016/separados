@@ -159,25 +159,28 @@ function openReservationNotification(record) {
     const draft = drafts[current];
     $('reminderMessage').value = draft.message;
     pendingReminder.onConfirm = draft.onConfirm;
+    pendingReminder.prefill = current === 'thanks';
     pendingReminder.copied = false;
-    $('reminderStatus').textContent = 'Copia el mensaje y pégalo en WhatsApp.';
+    $('reminderStatus').textContent = pendingReminder.prefill ? '' : 'Copia el mensaje y pégalo en WhatsApp.';
     updateReminderLink();
   };
 }
 
-function openWhatsAppDraft({name, phone, title, message, onConfirm, pasteOnly = false}) {
+function openWhatsAppDraft({name, phone, title, message, onConfirm, pasteOnly = false, prefill = false, allowCopyWithoutPhone = false}) {
   const normalizedPhone = phoneKey(phone);
-  if (!whatsappLink(normalizedPhone, message)) {
+  const canOpenChat = Boolean(whatsappLink(normalizedPhone, message));
+  if (!canOpenChat && !allowCopyWithoutPhone) {
     alert('Revisa el teléfono de WhatsApp e incluye el indicativo del país.');
     return;
   }
-  pendingReminder = {name, phone: normalizedPhone, onConfirm, pasteOnly, copied: false};
+  pendingReminder = {name, phone: normalizedPhone, onConfirm, pasteOnly, prefill: prefill && canOpenChat, copied: false};
   $('reservationNotificationChoice').hidden = true;
   $('reservationNotificationType').onchange = null;
   $('reminderTitle').textContent = title;
-  $('reminderTo').textContent = name + ' · ' + normalizedPhone;
+  $('reminderTo').textContent = canOpenChat ? name + ' · ' + normalizedPhone : name + ' · Sin número válido para WhatsApp';
+  $('reminderWhatsApp').hidden = !canOpenChat;
   $('reminderMessage').value = message;
-  $('reminderStatus').textContent = pasteOnly ? 'Copia el mensaje y pégalo en WhatsApp.' : '';
+  $('reminderStatus').textContent = (pasteOnly || !canOpenChat) ? 'Copia el mensaje y pégalo en WhatsApp.' : '';
   updateReminderLink();
   $('reminderDialog').showModal();
 }
@@ -196,7 +199,7 @@ whatsappConfirmation.addEventListener('close', () => { pendingNotificationConfir
 function updateReminderLink() {
   const message = $('reminderMessage').value.trim();
   const link = pendingReminder && message
-    ? whatsappLink(pendingReminder.phone, (pendingReminder.pasteOnly || pendingReminder.copied) ? '' : message)
+    ? whatsappLink(pendingReminder.phone, pendingReminder.prefill || (!pendingReminder.pasteOnly && !pendingReminder.copied) ? message : '')
     : '';
   if (link) $('reminderWhatsApp').href = link;
   else $('reminderWhatsApp').removeAttribute('href');
@@ -223,7 +226,7 @@ $('copyReminderMessage').onclick = async () => {
     if (pendingReminder !== draft || input.value.trim() !== message) return;
     draft.copied = true;
     updateReminderLink();
-    status.textContent = 'Mensaje copiado. Abre WhatsApp y pégalo en el chat.';
+    status.textContent = draft.prefill ? 'Mensaje copiado. Al abrir WhatsApp aparecerá listo para enviar.' : 'Mensaje copiado. Abre WhatsApp y pégalo en el chat.';
   } catch {
     input.focus();
     input.select();
@@ -414,6 +417,10 @@ function render() {
   renderHistory();
 }
 
+function displayReservationPhone(phone) {
+  return String(phone ?? '').trim() || 'Sin definir';
+}
+
 function reservationRows(records, historical = false) {
   return records.map(record => {
     const [label, cls] = record.deletedAt ? ['Eliminado', 'late'] : record.nonPickup ? ['No retirado', 'warn'] :
@@ -432,7 +439,7 @@ function reservationRows(records, historical = false) {
       'viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
       '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg></button>';
     return '<tr role="row"><th role="rowheader" scope="row"><span class="reservation-client-name">' + clientName + '</span>' + '<small>' +
-      escapeHTML(record.phone) + '</small>' + '</th><td role="cell" class="reservation-actions"><div class="quick-actions">' + pay + details + '<button type="button" class="secondary more-actions" data-more="' + id + '" aria-haspopup="dialog" aria-expanded="false" aria-controls="reservationMenu" aria-label="Abrir acciones del separado" title="Acciones"><span aria-hidden="true">⋮</span></button></div></td><td role="cell" class="reservation-reference">' + escapeHTML(record.description) +
+      escapeHTML(historical ? displayReservationPhone(record.phone) : record.phone) + '</small>' + '</th><td role="cell" class="reservation-actions"><div class="quick-actions">' + pay + details + '<button type="button" class="secondary more-actions" data-more="' + id + '" aria-haspopup="dialog" aria-expanded="false" aria-controls="reservationMenu" aria-label="Abrir acciones del separado" title="Acciones"><span aria-hidden="true">⋮</span></button></div></td><td role="cell" class="reservation-reference">' + escapeHTML(record.description) +
       (record.brand ? '<small>' + escapeHTML(record.brand) + '</small>' : '') +
       '</td>' + tableCell('Inicio', escapeHTML(record.createdDate || '—'), 'date') +
       tableCell('Vencimiento', '<span class="reservation-due-desktop">' + escapeHTML(record.due) + '<small class="tag ' + cls + '">' + label + '</small></span>' + (!historical ? '<span class="list-mobile-only list-due-row"><span class="list-state ' + mobileState + '">' + escapeHTML(mobileLabel) + '</span><time datetime="' + escapeHTML(record.due) + '">' + escapeHTML(formatCivilDate(record.due)) + '</time></span>' : ''), 'date') +
@@ -586,8 +593,9 @@ function purchaseThankYouMessage(name, withdrawn = false) {
 
 function openPurchaseThankYou(record) {
   openWhatsAppDraft({name: record.client, phone: record.phone, title: 'Agradecer compra',
+    allowCopyWithoutPhone: true,
     message: purchaseThankYouMessage(record.client, true),
-    pasteOnly: true, onConfirm: () => saveSocialNotification(record, 'thanks')});
+    prefill: true, onConfirm: () => saveSocialNotification(record, 'thanks')});
 }
 
 function contactKey(name, phone) {
@@ -1475,7 +1483,7 @@ function reservationActionAllowed(record, action) {
   switch (action) {
     case 'details': return true;
     case 'social': return !active && Boolean(whatsappLink(phoneKey(record.phone), ''));
-    case 'thanks': return !active && historyState(record) === 'withdrawn' && Boolean(whatsappLink(phoneKey(record.phone), ''));
+    case 'thanks': return !active && historyState(record) === 'withdrawn';
     case 'notify': return active && Boolean(whatsappLink(phoneKey(record.phone), ''));
     case 'pay': case 'edit': case 'delete': case 'extend': return active;
     case 'nonPickup': return active && canMarkNonPickup(record);
