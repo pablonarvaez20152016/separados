@@ -27,7 +27,10 @@ for (const phone of ['310 000 0000', '', '123', '+57 310 000 0000']) {
   assert.equal(allowed({total: 0}), false);
   context.openPurchaseThankYou(record);
   assert.equal($('reminderDialog').open, true);
-  assert.match($('reminderMessage').value, /Tu separado ha sido retirado/);
+  assert.equal($('reminderMessage').value,
+    'Hola Prueba, ¡gracias por comprar en *Koquetas Boutique*! 💖\n\n' +
+    '💕 Guarda nuestro WhatsApp y síguenos en TikTok para descubrir nuevos modelos y novedades...\n' +
+    'https://www.tiktok.com/@koquetas_boutique4');
   const valid = phone.includes('310');
   assert.equal($('reminderWhatsApp').hidden, !valid);
   if (!valid) {

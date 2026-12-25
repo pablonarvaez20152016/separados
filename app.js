@@ -1,6 +1,8 @@
 'use strict';
+
 const $ = id => document.getElementById(id), storageKey = 'separados.v1', enc = new TextEncoder(), dec = new TextDecoder();
 let data = [], contacts = [], notifications = [], activity = [], storeLogo = '', seller = '', key = null, salt = null, recoveryKey = null, paymentId = null, extensionId = null;
+let digitalPayments = null, digitalController = null;
 function b64(value) {
   let binary = '';
   for (let offset = 0; offset < value.length; offset += 16384) {
@@ -11,7 +13,7 @@ function b64(value) {
 const bytes = str => Uint8Array.from(atob(str), c => c.charCodeAt(0));
 async function derive(password, s) { const base = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveKey']); return crypto.subtle.deriveKey({name:'PBKDF2', salt:s, iterations:600000, hash:'SHA-256'}, base, {name:'AES-GCM', length:256}, false, ['encrypt','decrypt']); }
 async function seal(value, k, s, rk=null) { const iv=crypto.getRandomValues(new Uint8Array(12)); const recoveryBytes=rk?new Uint8Array(await crypto.subtle.exportKey('raw',rk)):null;const inner={...value,...(recoveryBytes?{recoverySecret:b64(recoveryBytes)}:{})};const ciphertext=await crypto.subtle.encrypt({name:'AES-GCM',iv},k,enc.encode(JSON.stringify(inner)));const result={version:1,salt:b64(s),iv:b64(iv),ciphertext:b64(new Uint8Array(ciphertext))};if(rk){const recoveryIv=crypto.getRandomValues(new Uint8Array(12));const recoveryCiphertext=await crypto.subtle.encrypt({name:'AES-GCM',iv:recoveryIv},rk,enc.encode(JSON.stringify(value)));result.recovery={iv:b64(recoveryIv),ciphertext:b64(new Uint8Array(recoveryCiphertext))};}return JSON.stringify(result); }
-async function openVault(raw, password) { const v=JSON.parse(raw); if(v.version!==1) throw Error('Formato desconocido'); const s=bytes(v.salt), k=await derive(password,s); const plaintext=await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes(v.iv)},k,bytes(v.ciphertext)); const result=JSON.parse(dec.decode(plaintext)); if(Array.isArray(result)) return {result,contacts:[],notifications:[],activity:[],k,s,recoveryKey:null}; if(!result||!Array.isArray(result.records)||!Array.isArray(result.contacts)) throw Error('Datos inválidos'); return {result:result.records,contacts:result.contacts,notifications:Array.isArray(result.notifications)?result.notifications:[],activity:Array.isArray(result.activity)?result.activity:[],storeLogo:safeStoreLogo(result.storeLogo),k,s,recoveryKey:result.recoverySecret?await crypto.subtle.importKey('raw',bytes(result.recoverySecret),'AES-GCM',true,['encrypt','decrypt']):null}; }
+async function openVault(raw, password) { const v=JSON.parse(raw); if(v.version!==1) throw Error('Formato desconocido'); const s=bytes(v.salt), k=await derive(password,s); const plaintext=await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes(v.iv)},k,bytes(v.ciphertext)); const result=JSON.parse(dec.decode(plaintext)); if(Array.isArray(result)) return {result,contacts:[],notifications:[],activity:[],digitalPayments:DigitalPayments.normalizeState(),k,s,recoveryKey:null}; if(!result||!Array.isArray(result.records)||!Array.isArray(result.contacts)) throw Error('Datos inválidos'); return {result:result.records,contacts:result.contacts,notifications:Array.isArray(result.notifications)?result.notifications:[],activity:Array.isArray(result.activity)?result.activity:[],storeLogo:safeStoreLogo(result.storeLogo),digitalPayments:DigitalPayments.normalizeState(result.digitalPayments),k,s,recoveryKey:result.recoverySecret?await crypto.subtle.importKey('raw',bytes(result.recoverySecret),'AES-GCM',true,['encrypt','decrypt']):null}; }
 let saveQueue = Promise.resolve();
 function activityItem(action, detail = '', actor = seller) {
   return {action, detail, seller: actor, date: new Date().toISOString()};
@@ -19,7 +21,7 @@ function activityItem(action, detail = '', actor = seller) {
 
 function save(action, detail) {
   const event = action ? activityItem(action, detail) : null;
-  const snapshot = {records: data, contacts, notifications, storeLogo};
+  const snapshot = {records: data, contacts, notifications, storeLogo, digitalPayments};
   const credentials = [key, salt, recoveryKey];
   const operation = saveQueue.then(async () => {
     const nextActivity = event ? [...activity, event] : activity;
@@ -332,6 +334,11 @@ function newestHistoryFirst(a, b) {
   return historicalDate(b).localeCompare(historicalDate(a));
 }
 
+function historyNameKey(value) {
+  return String(value ?? '').trim().toLocaleLowerCase('es-CO').normalize('NFD')
+    .replace(/[\u0300\u0301\u0308]/g, '').replace(/\s+/g, ' ');
+}
+
 function renderHistory() {
   const records = data.filter(isHistorical);
   const months = [...new Set(records.map(historyMonthKey).filter(Boolean))].sort().reverse();
@@ -341,7 +348,10 @@ function renderHistory() {
   if (months.includes(previousMonth)) historyMonthField.value = previousMonth;
   const month = historyMonthField.value;
   const state = $('historyState').value;
-  const history = records.filter(record => (!state || historyState(record) === state) &&
+  const query = historyNameKey($('historySearch').value);
+  updateSearchClear('historySearch');
+  const history = records.filter(record => (!query || historyNameKey(record.client).includes(query)) &&
+    (!state || historyState(record) === state) &&
     (!month || historyMonthKey(record) === month))
     .sort(newestHistoryFirst);
   renderHistoryTotal(history);
@@ -349,10 +359,11 @@ function renderHistory() {
   $('historyWithdrawnCount').textContent = formatInteger(history.filter(record => historyState(record) === 'withdrawn').length);
   $('historyNonPickupCount').textContent = formatInteger(history.filter(record => historyState(record) === 'nonPickup').length);
   $('reservationHistory').innerHTML = reservationRows(history, true) ||
-    emptyTableRow(9, (state || month) ? 'No hay separados con estos filtros.' : 'Aún no hay separados en Histórico.');
+    emptyTableRow(9, (query || state || month) ? 'No hay separados con estos filtros.' : 'Aún no hay separados en Histórico.');
 }
 
 historyMonthField.onchange = renderHistory;
+$('historySearch').oninput = renderHistory;
 $('historyState').onchange = renderHistory;
 historyTotalToggle.onclick = () => {
   historyTotalVisible = !historyTotalVisible;
@@ -536,6 +547,7 @@ function showView(id) {
   if (id === 'activityView') renderActivity();
   window.scrollTo(0, 0);
   document.querySelectorAll('.app-view').forEach(view => { view.hidden = view.id !== id; });
+  digitalController?.setActive(id === 'digitalPaymentsView');
   viewButtons.forEach(button => {
     if (button.dataset.view === id) button.setAttribute('aria-current', 'page');
     else button.removeAttribute('aria-current');
@@ -599,16 +611,16 @@ function socialInvitationLink(name, phone, index) {
   return whatsappMessageLink(phone, socialInvitationMessage(name), 'Invitar a redes', index === undefined ? '' : 'data-notify-contact="' + index + '"');
 }
 
-function purchaseThankYouMessage(name, withdrawn = false) {
-  const thanks = '¡Gracias por tu compra! Esperamos que disfrutes tus prendas.';
-  return registrationMessage(name).replace('¡Tus prendas favoritas te esperan!',
-    withdrawn ? '✓ Tu separado ha sido retirado.\n\n' + thanks : thanks);
+function purchaseThankYouMessage(name) {
+  return 'Hola ' + name + ', ¡gracias por comprar en *Koquetas Boutique*! 💖\n\n' +
+    '💕 Guarda nuestro WhatsApp y síguenos en TikTok para descubrir nuevos modelos y novedades...\n' +
+    storeTikTok;
 }
 
 function openPurchaseThankYou(record) {
   openWhatsAppDraft({name: record.client, phone: record.phone, title: 'Agradecer compra',
     allowCopyWithoutPhone: true,
-    message: purchaseThankYouMessage(record.client, true),
+    message: purchaseThankYouMessage(record.client),
     prefill: true, onConfirm: () => saveSocialNotification(record, 'thanks')});
 }
 
@@ -810,6 +822,8 @@ $('resetStoreLogo').onclick = () => changeStoreLogo();
 function locked() {
   selectedReservations.clear();
   $('search').value = '';
+  $('historySearch').value = '';
+  updateSearchClear('historySearch');
   updateSearchClear('search');
   closeReservationMenu();
   balanceVisible = false;
@@ -821,6 +835,8 @@ function locked() {
   $('authForm').reset();
   $('authForm').querySelectorAll('[data-password][aria-pressed="true"]').forEach(button => button.click());
   key = null;
+  digitalPayments = DigitalPayments.normalizeState();
+  digitalController?.reset();
   salt = null;
   recoveryKey = null;
   data = [];
@@ -865,6 +881,8 @@ $('signupRecoveryDialog').addEventListener('close', () => {
 });
 
 function useVault(vault) {
+  digitalController?.reset();
+  digitalPayments = DigitalPayments.normalizeState(vault.digitalPayments);
   selectedReservations.clear();
   data = vault.result;
   contacts = vault.contacts;
@@ -886,7 +904,7 @@ async function restoreBackup(vault, actor) {
     activity: [...vault.activity, activityItem('Copia de seguridad importada', '', actor)],
   };
   const raw = await seal({
-    records: restored.result, contacts: restored.contacts, notifications: restored.notifications, activity: restored.activity, storeLogo: restored.storeLogo,
+    records: restored.result, contacts: restored.contacts, notifications: restored.notifications, activity: restored.activity, storeLogo: restored.storeLogo, digitalPayments: DigitalPayments.normalizeState(restored.digitalPayments),
   }, restored.k, restored.s, restored.recoveryKey);
   localStorage.setItem(storageKey, raw);
   useVault(restored);
@@ -2005,7 +2023,477 @@ function markRecoverError(id,errorId,message){$(id).setAttribute('aria-invalid',
 for(const id of ['recoverCode','recoverPasswordConfirm'])$(id).addEventListener('input',()=>{$(id).removeAttribute('aria-invalid');$(id==='recoverCode'?'recoverCodeError':'recoverPasswordError').textContent='';});
 $('recoverOpen').onclick=()=>{$('recoverForm').reset();$('recoverSeller').value=$('sellerName').value;clearRecoverErrors();$('recoverDialog').showModal();};
 $('recoverDialog').addEventListener('close',()=>{$('recoverForm').reset();clearRecoverErrors();$('recoverDialog').querySelectorAll('[data-password]').forEach(button=>{const input=$(button.dataset.password);input.type='password';button.setAttribute('aria-pressed','false');button.setAttribute('aria-label','Mostrar '+button.dataset.passwordLabel);});});
-$('recoverForm').onsubmit=async e=>{e.preventDefault();clearRecoverErrors();try{const name=normalizeInitialCapital($('recoverSeller').value);if(!name){$('recoverSeller').focus();throw Error('Escribe el nombre del vendedor o vendedora.');}const pass=$('recoverPassword').value;if(pass!==$('recoverPasswordConfirm').value){markRecoverError('recoverPasswordConfirm','recoverPasswordError','Las contraseñas no coinciden.');return;}const code=normalizeRecoveryCode($('recoverCode').value);if(!/^[0-9A-F]{64}$/.test(code)){markRecoverError('recoverCode','recoverCodeError','El código de recuperación debe tener 64 caracteres: números del 0 al 9 y letras de la A a la F.');return;}const file=$('recoverFile').files[0]||$('loginBackup').files[0];if(file&&file.size>5000000)throw Error('La copia supera 5 MB.');const raw=file?await file.text():localStorage.getItem(storageKey);if(!raw)throw Error('No hay datos en este navegador. Selecciona una copia.');const vault=JSON.parse(raw);if(!vault.recovery)throw Error('Esta copia no tiene recuperación activada. Necesitas su contraseña original.');const rk=await crypto.subtle.importKey('raw',new Uint8Array(code.match(/../g).map(x=>parseInt(x,16))),'AES-GCM',true,['encrypt','decrypt']);const plaintext=await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes(vault.recovery.iv)},rk,bytes(vault.recovery.ciphertext));const result=JSON.parse(dec.decode(plaintext));if(!result||!Array.isArray(result.records)||!Array.isArray(result.contacts))throw Error('La copia no contiene datos válidos.');if(file&&localStorage.getItem(storageKey)&&!confirm('La copia recuperada reemplazará los datos de este navegador. ¿Continuar?'))return;const nextSalt=crypto.getRandomValues(new Uint8Array(16)),nextKey=await derive(pass,nextSalt);await saveQueue;const recoveredActivity=[...(Array.isArray(result.activity)?result.activity:[]),activityItem('Acceso recuperado','',name)];const recoveredContacts=contactsWithReservations(result.contacts,result.records);const newVault=await seal({...result,contacts:recoveredContacts,activity:recoveredActivity},nextKey,nextSalt,rk);localStorage.setItem(storageKey,newVault);data=result.records;contacts=recoveredContacts;selectedContacts.clear();notifications=Array.isArray(result.notifications)?result.notifications:[];activity=recoveredActivity;storeLogo=safeStoreLogo(result.storeLogo);applyStoreLogo();seller=name;salt=nextSalt;key=nextKey;recoveryKey=rk;$('loginBackup').value='';$('authForm').reset();$('recoverDialog').close();$('auth').hidden=true;$('app').hidden=false;$('lock').hidden=false;render();renderContacts();$('recoveryStatus').textContent='Acceso recuperado. Guarda una copia actualizada al salir.';}catch(err){$('recoverError').textContent=err.name==='OperationError'?'Código incorrecto o copia dañada.':err.message;}};
+$('recoverForm').onsubmit=async e=>{e.preventDefault();clearRecoverErrors();try{const name=normalizeInitialCapital($('recoverSeller').value);if(!name){$('recoverSeller').focus();throw Error('Escribe el nombre del vendedor o vendedora.');}const pass=$('recoverPassword').value;if(pass!==$('recoverPasswordConfirm').value){markRecoverError('recoverPasswordConfirm','recoverPasswordError','Las contraseñas no coinciden.');return;}const code=normalizeRecoveryCode($('recoverCode').value);if(!/^[0-9A-F]{64}$/.test(code)){markRecoverError('recoverCode','recoverCodeError','El código de recuperación debe tener 64 caracteres: números del 0 al 9 y letras de la A a la F.');return;}const file=$('recoverFile').files[0]||$('loginBackup').files[0];if(file&&file.size>5000000)throw Error('La copia supera 5 MB.');const raw=file?await file.text():localStorage.getItem(storageKey);if(!raw)throw Error('No hay datos en este navegador. Selecciona una copia.');const vault=JSON.parse(raw);if(!vault.recovery)throw Error('Esta copia no tiene recuperación activada. Necesitas su contraseña original.');const rk=await crypto.subtle.importKey('raw',new Uint8Array(code.match(/../g).map(x=>parseInt(x,16))),'AES-GCM',true,['encrypt','decrypt']);const plaintext=await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes(vault.recovery.iv)},rk,bytes(vault.recovery.ciphertext));const result=JSON.parse(dec.decode(plaintext));if(!result||!Array.isArray(result.records)||!Array.isArray(result.contacts))throw Error('La copia no contiene datos válidos.');if(file&&localStorage.getItem(storageKey)&&!confirm('La copia recuperada reemplazará los datos de este navegador. ¿Continuar?'))return;const nextSalt=crypto.getRandomValues(new Uint8Array(16)),nextKey=await derive(pass,nextSalt);await saveQueue;const recoveredActivity=[...(Array.isArray(result.activity)?result.activity:[]),activityItem('Acceso recuperado','',name)];const recoveredContacts=contactsWithReservations(result.contacts,result.records);const newVault=await seal({...result,contacts:recoveredContacts,activity:recoveredActivity},nextKey,nextSalt,rk);localStorage.setItem(storageKey,newVault);digitalController?.reset();digitalPayments=DigitalPayments.normalizeState(result.digitalPayments);data=result.records;contacts=recoveredContacts;selectedContacts.clear();notifications=Array.isArray(result.notifications)?result.notifications:[];activity=recoveredActivity;storeLogo=safeStoreLogo(result.storeLogo);applyStoreLogo();seller=name;salt=nextSalt;key=nextKey;recoveryKey=rk;$('loginBackup').value='';$('authForm').reset();$('recoverDialog').close();$('auth').hidden=true;$('app').hidden=false;$('lock').hidden=false;render();renderContacts();$('recoveryStatus').textContent='Acceso recuperado. Guarda una copia actualizada al salir.';}catch(err){$('recoverError').textContent=err.name==='OperationError'?'Código incorrecto o copia dañada.':err.message;}};
 
+
+// BEGIN DigitalPayments (isolated module)
+// Google Identity Services + Gmail REST. Only derived rows and OAuth access tokens
+// live in memory; only configuration and explicit review decisions reach the vault.
+const DigitalPayments = (() => {
+  const SCOPE = 'https://www.googleapis.com/auth/gmail.readonly';
+  const API = 'https://gmail.googleapis.com/gmail/v1/users/me';
+  const TZ = 'America/Bogota';
+  const NEQUI_SENDER = 'notificaciones@nequi.com.co';
+  const emailPattern = /^[^\s@<>,]+@[^\s@<>,]+\.[^\s@<>,]+$/;
+  const clientPattern = /^[A-Za-z0-9_-]+\.apps\.googleusercontent\.com$/;
+  const normalize = text => String(text ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const clean = (value, max = 160) => typeof value === 'string' ? value.trim().slice(0, max) : '';
+  function normalizeConfig(value = {}) {
+    return {
+      clientId: clean(value?.clientId, 250),
+      account: clean(value?.account).toLowerCase(),
+      senders: [...new Set((Array.isArray(value?.senders) ? value.senders : [NEQUI_SENDER]).map(x => clean(x).toLowerCase()).filter(x => emailPattern.test(x)))].slice(0, 15),
+      automatic: value?.automatic !== false,
+    };
+  }
+  function normalizeState(value) {
+    const config = normalizeConfig(value?.config);
+    const decisions = (Array.isArray(value?.decisions) ? value.decisions : []).filter(x =>
+      x && emailPattern.test(x.account) && /^[A-Za-z0-9_-]{1,128}$/.test(x.id) &&
+      ['verified', 'excluded'].includes(x.state)).map(x => ({
+        account: clean(x.account).toLowerCase(), id: clean(x.id, 128),
+        referenceKey: clean(x.referenceKey, 200), state: x.state,
+      }));
+    return {config, decisions};
+  }
+  function civilDate(now = new Date()) {
+    const parts = Object.fromEntries(new Intl.DateTimeFormat('es-CO', {
+      timeZone: TZ, year: 'numeric', month: '2-digit', day: '2-digit',
+    }).formatToParts(now).map(x => [x.type, x.value]));
+    return parts.year + '-' + parts.month + '-' + parts.day;
+  }
+  function dayBounds(day) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) throw Error('Selecciona una fecha válida.');
+    const utc = new Date(day + 'T00:00:00Z');
+    if (!Number.isFinite(+utc) || utc.toISOString().slice(0,10) !== day) throw Error('Selecciona una fecha válida.');
+    // Colombia observes UTC-05:00 throughout the dates supported by Gmail.
+    const start = Date.parse(day + 'T00:00:00-05:00');
+    return {start, end: start + 86400000};
+  }
+  function gmailQuery(day) {
+    const {start,end} = dayBounds(day);
+    // Gmail's date strings are interpreted in PST; Unix seconds avoid that.
+    // The exact half-open interval is enforced separately on internalDate.
+    return 'after:' + (start/1000-1) + ' before:' + ((end+86400000)/1000) + ' {Nequi from:' + NEQUI_SENDER + '}';
+  }
+  function decode64(value) {
+    if (typeof value !== 'string' || value.length > 350000) return '';
+    try {return new TextDecoder().decode(Uint8Array.from(atob(value.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0)));} catch {return '';}
+  }
+  function htmlText(html) {
+    // No innerHTML/DOMParser of mail, no requests for HTML resources or attachments.
+    return html.replace(/<(script|style|head)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '')
+      .replace(/<!--[\s\S]*?-->/g, '').replace(/<(?:br|\/p|\/div|\/tr|\/li|\/td)\b[^>]*>/gi, '\n')
+      .replace(/<[^>]+>/g, ' ').replace(/&(?:nbsp|#160);/gi, ' ')
+      .replace(/&amp;/gi, '&').replace(/&lt;/gi, '<').replace(/&gt;/gi, '>')
+      .replace(/&#(\d{1,6});/g, (_, n) => Number(n) <= 0x10ffff ? String.fromCodePoint(Number(n)) : '')
+      .replace(/&#x([0-9a-f]{1,6});/gi, (_, n) => parseInt(n,16) <= 0x10ffff ? String.fromCodePoint(parseInt(n,16)) : '');
+  }
+  function mailText(part) {
+    const plain = [], html = [];
+    function walk(node) {
+      if (!node || node.filename || node.mimeType === 'message/rfc822') return;
+      if (node.mimeType === 'text/plain') plain.push(decode64(node.body?.data));
+      else if (node.mimeType === 'text/html') html.push(htmlText(decode64(node.body?.data)));
+      if (Array.isArray(node.parts)) node.parts.forEach(walk);
+    }
+    walk(part);
+    return (plain.some(Boolean) ? plain : html).join('\n').slice(0, 100000);
+  }
+  function getHeader(message, name) {
+    return message.payload?.headers?.find(h => String(h.name).toLowerCase() === name)?.value || '';
+  }
+  function senderAddress(from) {
+    const value = String(from).trim();
+    const match = value.match(/<([^<>]+)>$/);
+    const email = (match ? match[1] : value).toLowerCase();
+    return emailPattern.test(email) ? email : '';
+  }
+  // Strict COP integer-peso contract. Never infer cents or currency when absent.
+  function parseCOP(raw) {
+    const input = String(raw ?? '').trim().replace(/\u00a0/g, ' ');
+    const match = input.match(/^(?:COP\s*)?\$?\s*(\d+|\d{1,3}(?:\.\d{3})+)(?:,00)?\s*(?:COP)?$/i);
+    if (!match) return null;
+    const amount = Number(match[1].replace(/\./g, ''));
+    return Number.isSafeInteger(amount) && amount > 0 ? amount : null;
+  }
+  function extractAmount(text) {
+    // Require an explicit currency marker or a monetary field label; reject conflicting
+    // candidates. An unlabeled ID, balance, phone or date may not become a payment.
+    const values = [];
+    const pattern = /(?:\b(?:valor(?:\s+(?:recibido|de la transferencia|del pago))?|monto(?:\s+recibido)?|importe)\s*[:=]\s*(?:COP\s*)?\$?\s*|\bCOP\s*\$?\s*|\$\s*)([\d.,]+)(?:\s*COP\b)?/gi;
+    for (const match of text.matchAll(pattern)) {
+      let before = normalize(text.slice(Math.max(0, match.index - 60), match.index));
+      // Exclude obvious balances, fees and taxes, which are not transfer amounts.
+      if (/(?:saldo(?:\s+disponible)?|comision|impuesto|tarifa)\s*[:=]?\s*$/.test(before)) continue;
+      const amount = parseCOP(match[1]);
+      if (amount === null) return null;
+      values.push(amount);
+    }
+    const unique = [...new Set(values)];
+    return unique.length === 1 ? unique[0] : null;
+  }
+  function labeled(text, names, max = 100) {
+    const matches = [...text.matchAll(new RegExp('(?:^|\\n)\\s*(?:' + names + ')\\s*:\\s*([^\\r\\n]+)', 'gi'))]
+      .map(x => clean(x[1], max)).filter(Boolean);
+    return [...new Set(matches)].length === 1 ? matches[0] : '';
+  }
+  const referenceOf = value => /^[A-Za-z0-9][A-Za-z0-9._/-]{2,79}$/.test(value) ? value : '';
+  function parseTransactionDate(raw) {
+    const m = String(raw||'').trim().match(/^(\d{2})\/(\d{2})\/(\d{4})\s+(\d{2}):(\d{2}):(\d{2})$/);
+    if (!m) return null;
+    const day = m[3]+'-'+m[2]+'-'+m[1];
+    try {dayBounds(day);} catch {return null;}
+    if (+m[4]>23 || +m[5]>59 || +m[6]>59) return null;
+    const date = Date.parse(day+'T'+m[4]+':'+m[5]+':'+m[6]+'-05:00');
+    return Number.isFinite(date) ? date : null;
+  }
+  function parseMessage(message, senders = [NEQUI_SENDER]) {
+    const id = clean(message?.id, 128);
+    const receivedAt = Number(message?.internalDate);
+    if (!/^[A-Za-z0-9_-]+$/.test(id) || !Number.isFinite(receivedAt) || receivedAt <= 0) return null;
+    const subject = clean(getHeader(message, 'subject'), 350);
+    const from = senderAddress(getHeader(message, 'from'));
+    const body = mailText(message.payload);
+    const combined = subject + '\n' + body;
+    const directionText = normalize(combined);
+    const entity = labeled(body, 'banco|entidad(?: financiera)?|banco(?: de origen)?');
+    if (!/\bnequi\b/.test(directionText) && !/\bnequi\b/.test(normalize(from))) return null;
+    const trusted = from === NEQUI_SENDER && senders.map(x=>clean(x).toLowerCase()).includes(from);
+    const exactSubject = normalize(subject) === 'detalle de tu venta por bre-b';
+    const headings = [...body.matchAll(/venta\s+exitosa\s+por\s+(?:COP\s*)?\$\s*([\d.,]+)/gi)].map(x=>parseCOP(x[1]));
+    const labeledAmount = labeled(body, 'monto');
+    const amount = parseCOP(labeledAmount || '') ?? extractAmount(combined);
+    const status = normalize(labeled(body, 'estado'));
+    const transactionAt = parseTransactionDate(labeled(body, 'fecha'));
+    const reference = referenceOf(labeled(body,'referencia',80));
+    const transactionId = referenceOf(labeled(body,'n[uú]mero de transacci[oó]n',80));
+    const payer = labeled(body, 'pagador|nombre del pagador');
+    const paymentMethod = labeled(body, 'm[eé]todo de pago');
+    const forwarded = /^(?:re|fwd|fw|rv|enc)\s*:/i.test(subject) || /\b(?:mensaje reenviado|forwarded message)\b/i.test(body);
+    const otherDirection = /\b(?:enviaste|transferiste|pagaste|retiraste|dinero\s+enviado|transferencia\s+enviada|pago\s+enviado|compra\s+realizada|devolucion|reintegro|reembolso|publicidad|promocion|oferta\s+especial)\b/.test(normalize(subject));
+    const rejected = /\b(?:rechazad[oa]|fallid[oa]|no\s+exitos[oa]|reversad[oa]|devuelt[oa]|anulad[oa]|cancelad[oa]s?)\b/.test(status);
+    if (otherDirection || rejected || /(?:tu qr ha llegado|bienvenido a qr negocios)/.test(normalize(subject))) return null;
+    const approved = status === 'aprobada';
+    const validHeading = headings.length > 0 && headings.every(x => x !== null && x === parseCOP(labeledAmount));
+    let kind = 'ambiguous', reason = 'Formato de notificación aún no validado; revisa el correo original.';
+    if (!trusted) reason = 'Remitente no confirmado para este formato.';
+    else if (forwarded) reason = 'Mensaje reenviado o respuesta; verifica el original.';
+    else if (exactSubject && !approved) reason = 'La venta no indica un estado Aprobada de forma inequívoca.';
+    else if (exactSubject && !validHeading) reason = 'El encabezado de venta exitosa y el monto no coinciden o faltan.';
+    else if (exactSubject && !transactionAt) reason = 'Fecha de la transacción ausente o inválida.';
+    else if (exactSubject && !/qr\s+negocios\s+bre-b/i.test(paymentMethod)) reason = 'El método de pago no coincide con el formato validado.';
+    else if (exactSubject && approved && validHeading && transactionAt) {kind='received';reason='';}
+    const referenceKey = trusted && (reference || transactionId) ? 'nequi:'+(reference || transactionId).toUpperCase() : '';
+    return {id,receivedAt,transactionAt,payer,entity,amount,reference,transactionId,referenceKey,kind,reason};
+  }
+  function deduplicate(rows) {
+    const byId = new Map();
+    for (const item of rows) if (!byId.has(item.id)) byId.set(item.id, {...item});
+    const groups = new Map(), result = [];
+    for (const item of byId.values()) {
+      if (!item.referenceKey || item.kind !== 'received') {result.push(item); continue;}
+      const group = groups.get(item.referenceKey) || [];
+      group.push(item); groups.set(item.referenceKey, group);
+    }
+    for (const group of groups.values()) {
+      group.sort((a,b) => a.receivedAt-b.receivedAt || a.id.localeCompare(b.id));
+      const amounts = new Set(group.map(row => row.amount));
+      if (amounts.size > 1) {
+        result.push({...group[0], amount:null, kind:'ambiguous', reason:'La misma referencia aparece con valores diferentes.', aliases:group.map(row=>row.id)});
+      } else result.push({...group[0], aliases:group.map(row=>row.id)});
+    }
+    return result.sort((a,b) => (b.transactionAt??b.receivedAt)-(a.transactionAt??a.receivedAt) || a.id.localeCompare(b.id));
+  }
+  function decisionFor(row, state) {
+    const ids = new Set([row.id, ...(row.aliases || [])]);
+    const matches = state.decisions.filter(d => d.account === state.config.account &&
+      (ids.has(d.id) || row.referenceKey && d.referenceKey === row.referenceKey));
+    return matches.at(-1)?.state || 'pending';
+  }
+  function summarise(rows, state) {
+    let detected = 0, verified = 0, count = 0, pending = 0, ambiguous = 0, excluded = 0;
+    for (const row of rows) {
+      const decision = decisionFor(row, state);
+      if (decision === 'excluded') { excluded++; continue; }
+      if (row.kind !== 'received') {ambiguous++; pending++; continue;}
+      detected += row.amount; count++;
+      if (decision === 'verified') verified += row.amount;
+      else pending++;
+    }
+    return {detected,verified,count,pending,ambiguous,excluded};
+  }
+  async function listMessages(day, request, known = new Map(), signal) {
+    const query = gmailQuery(day), {start,end} = dayBounds(day);
+    const seenTokens = new Set();
+    let pageToken = '';
+    do {
+      const params = new URLSearchParams({q:query, maxResults:'100'});
+      if (pageToken) params.set('pageToken',pageToken);
+      const page = await request('/messages?' + params, signal);
+      for (const item of page.messages || []) {
+        if (signal?.aborted) throw new DOMException('Aborted','AbortError');
+        if (known.has(item.id) || !/^[A-Za-z0-9_-]{1,128}$/.test(item.id)) continue;
+        const message = await request('/messages/' + encodeURIComponent(item.id) + '?format=full', signal);
+        const time = Number(message.internalDate);
+        // Keep only derived rows, never the message or body.
+        const row = messageToRow(message);
+        const effective = row?.transactionAt ?? time;
+        known.set(item.id, row && effective >= start && effective < end ? row : null);
+      }
+      pageToken = page.nextPageToken || '';
+      if (pageToken && seenTokens.has(pageToken)) throw Error('La consulta no pudo completar la paginación.');
+      seenTokens.add(pageToken);
+    } while (pageToken);
+    return known;
+    function messageToRow(message) {return request.parseMessage(message);}
+  }
+  function createController({getState, persist, unlocked, money, formatInteger, formatTimestamp, formatCivilDate}) {
+    const $ = id => document.getElementById(id);
+    const el = id => $('dp' + id);
+    let token = '', expiresAt = 0, requestEpoch = 0, active = false, timer = null, expiryTimer = null;
+    let abort = null, cache = new Map(), contextDay = '', lastUpdated = null, loaded = false;
+    let connecting = false, refreshing = false, saving = false, client = null, notice = '', scriptRequested = false;
+    const dateInput = el('Date'), searchInput = el('Search');
+    function connected() {return !!token && Date.now() < expiresAt;}
+    function stopTimer() {if (timer) clearInterval(timer); timer = null;}
+    function updateTimer() {
+      stopTimer();
+      if (active && unlocked() && connected() && getState().config.automatic && !document.hidden) {
+        timer = setInterval(() => refresh(), 60000);
+      }
+    }
+    function cancelRequests() {requestEpoch++; abort?.abort(); abort = null; refreshing = false; connecting = false; client = null;}
+    function disconnect(revoke = false, reason = '', preserve = false) {
+      const accessToken = token;
+      cancelRequests(); stopTimer(); clearTimeout(expiryTimer); expiryTimer = null;
+      token = ''; expiresAt = 0;
+      if (!preserve) {cache = new Map(); loaded = false; lastUpdated = null;}
+      notice = reason;
+      if (revoke && accessToken && globalThis.google?.accounts?.oauth2?.revoke) {
+        try {google.accounts.oauth2.revoke(accessToken, () => {});} catch {}
+      }
+      render();
+    }
+    function reset() {
+      active = false; disconnect(false);
+      contextDay = civilDate(); dateInput.value = contextDay; searchInput.value = '';
+      for (const name of ['ClientId','Account','Senders']) el(name).value = '';
+      el('Settings').open = false;
+    }
+    function prepareSettings() {
+      const config = getState().config;
+      el('ClientId').value = config.clientId;
+      el('Account').value = config.account;
+      el('Senders').value = config.senders.join(', ');
+      el('Automatic').checked = config.automatic;
+      if (!config.clientId || !config.account) el('Settings').open = true;
+    }
+    function setActive(show) {
+      active = show && unlocked();
+      if (active) {
+        if (!contextDay) { contextDay = civilDate(); dateInput.value = contextDay; }
+        prepareSettings(); loadGIS(); render(); updateTimer();
+        if (connected() && !loaded) refresh();
+      } else {cancelRequests(); stopTimer(); render();}
+    }
+    function loadGIS() {
+      if (globalThis.google?.accounts?.oauth2 || scriptRequested) return;
+      scriptRequested = true;
+      const script = document.createElement('script');
+      script.src = 'https://accounts.google.com/gsi/client';
+      script.async = true;
+      script.onload = () => render();
+      script.onerror = () => {scriptRequested = false; script.remove(); notice = 'No se pudo cargar Google Identity Services. Revisa la conexión e inténtalo de nuevo.'; render();};
+      document.head.append(script);
+    }
+    async function apiRequest(path, signal, accessToken = token) {
+      if (!accessToken) throw Error('Conecta Gmail primero.');
+      const response = await fetch(API+path, {headers:{Authorization:'Bearer '+accessToken},
+        signal, cache:'no-store', credentials:'omit', referrerPolicy:'no-referrer'});
+      if (!response.ok) {
+        const err = Error(response.status === 401 ? 'La autorización de Gmail expiró. Vuelve a conectar.' :
+          response.status === 403 ? 'Gmail rechazó la consulta. Comprueba el alcance de lectura y la configuración de Google Cloud.' :
+          response.status === 429 ? 'Gmail limitó temporalmente las consultas. Intenta más tarde.' : 'No fue posible completar la consulta de Gmail.');
+        err.status = response.status; throw err;
+      }
+      return response.json();
+    }
+    function connect() {
+      if (!active || !unlocked() || connecting || connected()) return;
+      const config = getState().config;
+      if (!clientPattern.test(config.clientId) || !emailPattern.test(config.account)) {el('Settings').open = true;notice='Guarda el ID del cliente OAuth y la cuenta Gmail autorizada.';render();return;}
+      if (!globalThis.google?.accounts?.oauth2) {loadGIS(); notice='Google Identity Services aún está cargando. Intenta conectar nuevamente.'; render(); return;}
+      connecting = true; notice = 'Esperando autorización en Google…'; render();
+      const epoch = ++requestEpoch;
+      try {
+        client = google.accounts.oauth2.initTokenClient({
+          client_id:config.clientId, scope:SCOPE, include_granted_scopes:false, login_hint:config.account,
+          callback: async response => {
+            if (epoch !== requestEpoch || !active || !unlocked()) return;
+            let candidate = '';
+            try {
+              if (response.error || !response.access_token) throw Error('No se autorizó la lectura de Gmail.');
+              candidate = response.access_token;
+              const scopes = String(response.scope || '').split(/\s+/).filter(Boolean);
+              if (scopes.length !== 1 || scopes[0] !== SCOPE) throw Error('Google no concedió exclusivamente lectura de Gmail.');
+              const profileController = new AbortController(); abort = profileController;
+              const profile = await apiRequest('/profile', profileController.signal, candidate);
+              if (epoch !== requestEpoch || !active || !unlocked()) return;
+              if (String(profile.emailAddress || '').toLowerCase() !== config.account) throw Error('La cuenta autorizada no coincide con la cuenta configurada. No se consultaron los correos.');
+              const duration = Number(response.expires_in) * 1000;
+              if (!Number.isFinite(duration) || duration < 1000) throw Error('No se pudo determinar la vigencia de la autorización.');
+              token = candidate; expiresAt = Date.now()+duration-500; abort = null;
+              expiryTimer = setTimeout(() => disconnect(false,'La autorización de Gmail expiró. Vuelve a conectar.',true), Math.min(duration-500, 2147483647));
+              notice = ''; connecting = false; client = null; render(); updateTimer(); refresh();
+            } catch (error) {
+              if (epoch !== requestEpoch) return;
+              if (candidate) {try {google.accounts.oauth2.revoke(candidate, () => {});} catch {}}
+              disconnect(false, error.message || 'No se pudo conectar Gmail.');
+            }
+          },
+          error_callback: () => {if (epoch === requestEpoch) disconnect(false, 'No se completó la ventana de autorización de Google.');},
+        });
+        client.requestAccessToken({prompt:'select_account'});
+      } catch {disconnect(false,'No se pudo iniciar la autorización de Google.');}
+    }
+    async function refresh() {
+      if (!active || !unlocked() || refreshing) return;
+      if (!connected()) {if (token) disconnect(false,'La autorización de Gmail expiró. Vuelve a conectar.',true);return;}
+      const day = dateInput.value;
+      try {dayBounds(day);} catch (err) {notice = err.message;render();return;}
+      if (day !== contextDay) {contextDay = day; cache = new Map(); loaded = false; lastUpdated = null;}
+      refreshing = true; notice='Consultando Gmail…'; abort = new AbortController();
+      const epoch = requestEpoch, controller = abort;
+      const draft = new Map(cache), senders = [...getState().config.senders], accessToken = token;
+      render();
+      const request = (path, signal) => apiRequest(path, signal,accessToken);
+      request.parseMessage = message => parseMessage(message,senders);
+      try {
+        await listMessages(day, request, draft, controller.signal);
+        if (epoch !== requestEpoch || !active || !unlocked()) return;
+        cache = draft; loaded = true; lastUpdated = new Date().toISOString(); notice = '';
+      } catch (error) {
+        if (epoch !== requestEpoch || error.name === 'AbortError') return;
+        if (error.status === 401) {disconnect(false,error.message,true);return;}
+        notice = error.message || 'No se pudo consultar Gmail.';
+      } finally {
+        if (epoch === requestEpoch) {refreshing = false; abort = null; render();}
+      }
+    }
+    async function saveSettings(event) {
+      event.preventDefault();
+      if (!active || !unlocked() || saving) return;
+      const config = normalizeConfig({clientId:el('ClientId').value, account:el('Account').value,
+        senders: el('Senders').value.split(/[\s,;]+/).filter(Boolean), automatic:el('Automatic').checked});
+      const rawSenders = el('Senders').value.split(/[\s,;]+/).filter(Boolean);
+      if (!clientPattern.test(config.clientId) || !emailPattern.test(config.account) || rawSenders.some(x=>!emailPattern.test(x)) || rawSenders.length>15) {
+        notice = 'Revisa el ID de cliente, la dirección Gmail y los remitentes (máximo 15 correos exactos).';render();return;
+      }
+      const before = getState(), changed = config.clientId !== before.config.clientId ||
+        config.account !== before.config.account || JSON.stringify(config.senders) !== JSON.stringify(before.config.senders);
+      saving = true; render();
+      try {
+        await persist({...before,config});
+        if (changed) disconnect(false,'Configuración guardada. Conecta Gmail.');
+        else {notice='Configuración guardada.'; updateTimer();}
+        el('Settings').open = false;
+      } catch {notice='No se pudo guardar la configuración cifrada.';}
+      finally {saving=false;render();}
+    }
+    async function setAutomatic() {
+      if (!unlocked() || saving) return;
+      const before = getState();
+      saving = true;
+      try {await persist({...before, config:{...before.config, automatic:el('Automatic').checked}});}
+      catch {el('Automatic').checked=before.config.automatic;notice='No se pudo guardar la preferencia.';}
+      finally {saving=false;updateTimer();render();}
+    }
+    async function decide(row, choice) {
+      if (!active || !unlocked() || saving || choice === 'verified' && row.kind !== 'received') return;
+      if (choice === 'verified' && !confirm('¿Comprobaste este ingreso directamente en Nequi? Esta decisión no crea un abono ni modifica saldo.')) return;
+      const before = getState(), ids = new Set([row.id,...(row.aliases||[])]);
+      const decisions = before.decisions.filter(d => !(d.account === before.config.account &&
+        (ids.has(d.id) || row.referenceKey && d.referenceKey === row.referenceKey)));
+      if (choice !== 'pending') decisions.push({account:before.config.account,id:row.id,referenceKey:row.referenceKey,state:choice});
+      saving = true; render();
+      try {await persist({...before,decisions});notice='Decisión guardada en la copia cifrada.';}
+      catch {notice='No se pudo guardar la decisión.';}
+      finally {saving=false;render();}
+    }
+    function node(tag, text, cls) {
+      const e = document.createElement(tag); if (text !== undefined) e.textContent = text;if(cls)e.className=cls;return e;
+    }
+    function itemButton(label, row, choice, primary = false) {
+      const button = node('button',label,primary?'':'secondary');button.type='button';button.disabled=saving;
+      button.onclick=()=>decide(row,choice);return button;
+    }
+    function render() {
+      const state=getState(), online=connected(); const config=state.config;
+      el('Connect').hidden=online; el('Connect').disabled=connecting||saving;
+      el('Disconnect').hidden=!online&&!connecting; el('Refresh').hidden=!online; el('Refresh').disabled=refreshing||saving;
+      el('SaveSettings').disabled=saving; el('Automatic').disabled=saving;
+      el('Connection').textContent=online?'Gmail conectado (solo lectura)':connecting?'Conectando…':'Gmail desconectado';
+      el('Updated').textContent=lastUpdated ? 'Última actualización: '+formatTimestamp(lastUpdated) : 'Sin actualización';
+      el('Message').textContent=notice || (!config.senders.length ? 'Confirma los remitentes reales de Nequi en la configuración. Hasta entonces los mensajes son pendientes, sin sumarlos.' : '');
+      const rows=deduplicate([...cache.values()].filter(Boolean)), summary=summarise(rows,state);
+      // A blank/no-query screen is not evidence of a zero balance.
+      el('Detected').textContent=loaded?money(summary.detected):'—';el('Verified').textContent=loaded?money(summary.verified):'—';
+      el('Count').textContent=loaded?formatInteger(summary.count):'—';el('Pending').textContent=loaded?formatInteger(summary.pending):'—';
+      el('Excluded').textContent=loaded?formatInteger(summary.excluded)+' excluidos · '+formatInteger(summary.ambiguous)+' ambiguos':'';
+      const query=normalize(searchInput.value).trim();
+      const list=el('List'); list.replaceChildren();
+      const filtered=rows.filter(row => !query || [row.payer,row.entity,row.reference,row.transactionId,row.amount,money(row.amount),String(row.amount||'').replace(/\D/g,'')].some(value=>normalize(value).includes(query)));
+      if (!filtered.length) {
+        list.append(node('p',refreshing?'Consultando los movimientos…':loaded ? (query?'No hay coincidencias con la búsqueda.':'No se encontraron movimientos candidatos para esta fecha.') : 'Conecta Gmail y consulta la fecha seleccionada.','dp-empty'));
+      }
+      for (const row of filtered) {
+        const decision=decisionFor(row,state), li=node('li',undefined,'dp-row');
+        const top=node('div',undefined,'dp-row-top');
+        const who=node('div',undefined,'dp-identity');
+        who.append(node('strong',row.payer||'Pagador no informado'),node('span',row.entity||'Entidad no informada','dp-meta'));
+        const value=node('div',undefined,'dp-value');
+        value.append(node('strong',row.amount===null?'—':money(row.amount)),node('span',
+          decision==='excluded'?'Excluido':row.kind==='ambiguous'?'Pendiente · ambiguo':decision==='verified'?'Verificado en Nequi (manual)':'Detectado por correo',
+          'dp-badge '+(decision==='excluded'?'dp-excluded':decision==='verified'&&row.kind==='received'?'dp-verified':'dp-pending')));
+        top.append(who,value);li.append(top);
+        const meta=node('div',undefined,'dp-meta dp-details');
+        meta.append(node('span',(row.transactionAt?'Fecha de transacción: ':'Recepción del correo: ')+formatTimestamp(row.transactionAt??row.receivedAt)),node('span','Ref.: '+(row.reference||'—')));
+        if (row.transactionId && row.transactionId !== row.reference) meta.append(node('span','Transacción: '+row.transactionId));
+        li.append(meta);
+        if (row.reason) li.append(node('p',row.reason,'dp-reason'));
+        const actions=node('div',undefined,'dp-row-actions');
+        const link=node('a','Correo original','secondary dp-link');link.href='https://mail.google.com/mail/u/'+encodeURIComponent(config.account)+'/#all/'+encodeURIComponent(row.id);
+        link.target='_blank';link.rel='noopener noreferrer'; actions.append(link);
+        if (decision==='excluded') actions.append(itemButton('Incluir de nuevo',row,'pending'));
+        else {
+          if(row.kind==='received'&&decision!=='verified') actions.append(itemButton('Verifiqué en Nequi',row,'verified',true));
+          if(decision==='verified') actions.append(itemButton('Volver a pendiente',row,'pending'));
+          actions.append(itemButton('Excluir',row,'excluded'));
+        }
+        li.append(actions);list.append(li);
+      }
+    }
+    el('Connect').onclick=connect;
+    el('Disconnect').onclick=()=>disconnect(true,'Gmail desconectado. Las decisiones cifradas se conservaron.');
+    el('Refresh').onclick=refresh;
+    el('Form').onsubmit=saveSettings;
+    el('Automatic').onchange=setAutomatic;
+    dateInput.onchange=()=>{cancelRequests();cache=new Map();lastUpdated=null;loaded=false;contextDay=dateInput.value;notice='';render();if(connected())refresh();};
+    searchInput.oninput=render;
+    document.addEventListener('visibilitychange',updateTimer);
+    return {setActive, reset, render};
+  }
+  return {SCOPE, normalizeState, civilDate, dayBounds, gmailQuery, parseCOP, extractAmount, parseTransactionDate, parseMessage, deduplicate, decisionFor, summarise, listMessages, createController};
+})();
+// END DigitalPayments
+digitalPayments = DigitalPayments.normalizeState();
+async function persistDigitalPayments(nextState) {
+  if (!key || !salt) throw Error('Abre la bóveda primero.');
+  const previous = digitalPayments, next = DigitalPayments.normalizeState(nextState);
+  digitalPayments = next;
+  try { await save(); } catch (error) { if (digitalPayments === next) digitalPayments = previous; throw error; }
+}
+digitalController = DigitalPayments.createController({getState: () => digitalPayments, persist: persistDigitalPayments, unlocked: () => !!key, money, formatInteger, formatTimestamp, formatCivilDate});
 locked();
 
