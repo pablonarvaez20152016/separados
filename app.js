@@ -328,6 +328,10 @@ function renderHistoryTotal(records) {
   historyTotalToggle.title = label;
 }
 
+function newestHistoryFirst(a, b) {
+  return historicalDate(b).localeCompare(historicalDate(a));
+}
+
 function renderHistory() {
   const records = data.filter(isHistorical);
   const months = [...new Set(records.map(historyMonthKey).filter(Boolean))].sort().reverse();
@@ -339,7 +343,7 @@ function renderHistory() {
   const state = $('historyState').value;
   const history = records.filter(record => (!state || historyState(record) === state) &&
     (!month || historyMonthKey(record) === month))
-    .sort((a, b) => historicalDate(b).localeCompare(historicalDate(a)));
+    .sort(newestHistoryFirst);
   renderHistoryTotal(history);
   $('historyCount').textContent = formatInteger(history.length);
   $('historyWithdrawnCount').textContent = formatInteger(history.filter(record => historyState(record) === 'withdrawn').length);
@@ -364,11 +368,14 @@ function matchesListQuickFilter(record) {
   if (listQuickFilter === 'upcoming') return days >= 0 && days <= anticipation;
   return days > anticipation;
 }
+function setListQuickFilter(filter) {
+  listQuickFilter = filter;
+  document.querySelectorAll('[data-list-filter]').forEach(item => item.setAttribute('aria-pressed', String(item.dataset.listFilter === filter)));
+}
 $('reservationsView').addEventListener('click', event => {
   const button = event.target.closest('[data-list-filter]');
   if (!button) return;
-  listQuickFilter = button.dataset.listFilter;
-  document.querySelectorAll('[data-list-filter]').forEach(item => item.setAttribute('aria-pressed', String(item === button)));
+  setListQuickFilter(button.dataset.listFilter);
   render();
 });
 listMobileViewport.addEventListener('change', () => { if (!$('app').hidden) render(); });
@@ -411,7 +418,14 @@ function render() {
   ) && matchesListQuickFilter(record)).sort((a, b) => a.due.localeCompare(b.due));
   const activeIds = new Set(active.map(record => String(record.id)));
   for (const id of selectedReservations) if (!activeIds.has(id)) selectedReservations.delete(id);
-  $('list').innerHTML = reservationRows(rows) || emptyTableRow(9, 'No hay separados que coincidan.');
+  const historyMatches = query ? data.filter(record =>
+    isHistorical(record) && record.client.toLocaleLowerCase().includes(query)
+  ).sort(newestHistoryFirst) : [];
+  const historyResults = historyMatches.length
+    ? '<tr role="row" class="history-results-heading"><td role="cell" colspan="9">Histórico (' +
+      formatInteger(historyMatches.length) + ')</td></tr>' + reservationRows(historyMatches, true)
+    : '';
+  $('list').innerHTML = (reservationRows(rows) + historyResults) || emptyTableRow(9, 'No hay separados que coincidan.');
   updateSearchClear('search');
   updateReservationSelection();
   renderHistory();
@@ -438,7 +452,7 @@ function reservationRows(records, historical = false) {
       '" aria-label="Ver abonos" title="Ver abonos"><svg aria-hidden="true" width="18" height="18" ' +
       'viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
       '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg></button>';
-    return '<tr role="row"><th role="rowheader" scope="row"><span class="reservation-client-name">' + clientName + '</span>' + '<small>' +
+    return '<tr role="row"' + (historical ? ' class="historical-row"' : '') + '><th role="rowheader" scope="row"><span class="reservation-client-name">' + clientName + '</span>' + '<small>' +
       escapeHTML(historical ? displayReservationPhone(record.phone) : record.phone) + '</small>' + '</th><td role="cell" class="reservation-actions"><div class="quick-actions">' + pay + details + '<button type="button" class="secondary more-actions" data-more="' + id + '" aria-haspopup="dialog" aria-expanded="false" aria-controls="reservationMenu" aria-label="Abrir acciones del separado" title="Acciones"><span aria-hidden="true">⋮</span></button></div></td><td role="cell" class="reservation-reference">' + escapeHTML(record.description) +
       (record.brand ? '<small>' + escapeHTML(record.brand) + '</small>' : '') +
       '</td>' + tableCell('Inicio', escapeHTML(record.createdDate || '—'), 'date') +
@@ -1197,6 +1211,7 @@ $('editForm').onsubmit = async event => {
     due: startDateLocked ? old.due : dueFromStart(startDate, old),
     createdDate: startDateLocked ? old.createdDate : startDate,
     extensions: old?.extensions || [],
+    pickupChanges: old?.pickupChanges || [],
     total,
     payments: old ? old.payments : paid ? [{amount: paid, note: 'Abono inicial', seller, date: new Date().toISOString()}] : [],
   };
@@ -1339,6 +1354,93 @@ $('nonPickupForm').onsubmit = async event => {
   showView('historyView');
 };
 
+let pickupTarget = null;
+function openPickupChange(record) {
+  pickupTarget = {record, amount: balance(record)};
+  $('changePickupForm').reset();
+  $('changePickupInfo').textContent = [reservationLabel(record), formatCivilDate(colombiaDate()),
+    'Saldo ' + money(pickupTarget.amount)].join(' · ');
+  $('pickupPaidLabel').textContent = 'Confirmo que recibí ' + money(pickupTarget.amount) + ' y entregué las prendas.';
+  $('changePickupMode').onchange();
+  $('changePickupDialog').showModal();
+}
+$('changePickupMode').onchange = () => {
+  const paid = $('changePickupMode').value === 'withdrawn';
+  $('pickupReceipt').hidden = !paid;
+  $('pickupPaid').checked = false;
+  $('pickupPaid').required = paid;
+  $('changePickupError').textContent = '';
+  $('changePickupHint').textContent = paid
+    ? 'Se registrará el saldo completo como abono y quedará en Histórico como retirado.'
+    : 'Volverá a Separados con el mismo saldo y vencimiento.';
+  $('savePickupChange').textContent = paid ? 'Registrar pago y retiro' : 'Reactivar';
+};
+
+function changePickupState(record, mode, comment, confirmed, expectedAmount) {
+  if (!record || !reservationActionAllowed(record, 'changePickup') || balance(record) !== expectedAmount ||
+      !['active', 'withdrawn'].includes(mode) || !comment.trim() || comment.length > 600 ||
+      (mode === 'withdrawn' && !confirmed)) return null;
+  const date = new Date().toISOString();
+  const {nonPickup, ...next} = record;
+  const change = {nonPickup, date, seller, mode, comment: comment.trim()};
+  next.pickupChanges = [...(record.pickupChanges || []), change];
+  if (mode === 'withdrawn') {
+    next.payments = [...record.payments, {amount: expectedAmount, date, seller, extensionDays: 0,
+      note: 'Pago final al retirar'}];
+  }
+  return next;
+}
+
+$('changePickupForm').onsubmit = async event => {
+  event.preventDefault();
+  const button = $('savePickupChange');
+  if (button.disabled || !pickupTarget) return;
+  const {record, amount} = pickupTarget;
+  const mode = $('changePickupMode').value;
+  const error = $('changePickupError');
+  const next = changePickupState(record, mode, $('changePickupComment').value, $('pickupPaid').checked, amount);
+  if (!next || !data.includes(record)) {
+    error.textContent = 'Revisa el comentario y la confirmación. Si cambió el saldo, vuelve a abrir el separado.';
+    return;
+  }
+  const previous = data;
+  data = data.map(item => item === record ? next : item);
+  button.disabled = true;
+  try {
+    await save(mode === 'active' ? 'Separado reactivado' : 'Pago final y retiro registrados',
+      reservationLabel(record) + ' · ' + money(amount));
+  } catch {
+    data = previous;
+    error.textContent = 'No se guardó el cambio. Inténtalo de nuevo.';
+    return;
+  } finally {
+    button.disabled = false;
+  }
+  $('changePickupDialog').close();
+  pickupTarget = null;
+  if (mode === 'active') {
+    if (!matchesListQuickFilter(next)) setListQuickFilter('all');
+    if ($('reservationsView').hidden) $('search').value = '';
+    showView('reservationsView');
+  } else if (!$('historyView').hidden) {
+    $('historyState').value = 'withdrawn';
+    historyMonthField.value = '';
+  }
+  render();
+};
+
+function pickupChangesHTML(record) {
+  return (record.pickupChanges || []).map(change => {
+    const original = change.nonPickup;
+    const title = change.mode === 'active' ? 'Reactivado' : 'Pago final y retiro';
+    return '<section class="non-pickup-detail"><h3>' + title + '</h3><p>' + escapeHTML(change.comment) +
+      '</p><p class="field-help">' + escapeHTML(formatTimestamp(change.date) + ' · ' + change.seller) +
+      '</p><details><summary>Anulación anterior y evidencias</summary><p>' + escapeHTML(original.comment) +
+      '</p><p class="field-help">' + escapeHTML([formatTimestamp(original.date), original.seller].filter(Boolean).join(' · ')) +
+      '</p>' + evidenceHTML(original.evidence || []) + '</details></section>';
+  }).join('');
+}
+
 function openReservationDetail(record) {
   const pending = balance(record);
   const payments = record.payments;
@@ -1386,7 +1488,7 @@ function openReservationDetail(record) {
     '</section><section><h3>Historial de excepciones</h3>' +
     (extensionItems ? '<ul class="detail-history">' + extensionItems + '</ul>' :
       '<p class="detail-empty">Sin excepciones registradas.</p>') +
-    '</section></div></div>' + (record.nonPickup ?
+    '</section></div></div>' + pickupChangesHTML(record) + (record.nonPickup ?
       '<section class="non-pickup-detail"><h3>No retirado</h3><p>' + escapeHTML(record.nonPickup.comment) +
       '</p><p class="field-help">' + escapeHTML([historyDate(record.nonPickup.date), record.nonPickup.seller].filter(Boolean).join(' · ')) +
       '</p><h3>Evidencias de notificación</h3>' + evidenceHTML(record.nonPickup.evidence || []) + '</section>' : '<section class="non-pickup-detail"><h3>Notificaciones</h3>' + evidenceHTML(reservationNotifications(record)) + '</section>');
@@ -1476,7 +1578,7 @@ document.addEventListener('click', event => {
   });
 });
 
-async function handleReservationAction(e){const b=e.target.closest('button[data-action]');if(!b)return;const r=data.find(x=>x.id===b.dataset.id);if(!r)return;const action=b.dataset.action;if(b.disabled || !reservationActionAllowed(r, action))return;if(action==='nonPickup'){openNonPickup(r);return;}switch(action){case 'thanks':openPurchaseThankYou(r);break;case 'social':await inviteReservationToSocial(r);break;case 'pay':openPayment(r);break;case 'extend':extensionId=r.id;$('extensionDate').value=addDays(r.due,15);$('extensionDate').min=addDays(r.due,1);$('extensionReason').value='';$('extensionInfo').textContent=`${r.client} · Vencimiento actual: ${r.due}. Se sugieren 15 días más.`;$('extensionError').textContent='';$('extensionDialog').showModal();break;case 'details':openReservationDetail(r);break;case 'notify':openReservationNotification(r);break;case 'edit':openEditor(r);break;case 'delete':await removeReservation(r,false);break;case 'purge':await removeReservation(r,true);break;} }
+async function handleReservationAction(e){const b=e.target.closest('button[data-action]');if(!b)return;const r=data.find(x=>x.id===b.dataset.id);if(!r)return;const action=b.dataset.action;if(b.disabled || !reservationActionAllowed(r, action))return;if(action==='nonPickup'){openNonPickup(r);return;}switch(action){case 'changePickup':openPickupChange(r);break;case 'thanks':openPurchaseThankYou(r);break;case 'social':await inviteReservationToSocial(r);break;case 'pay':openPayment(r);break;case 'extend':extensionId=r.id;$('extensionDate').value=addDays(r.due,15);$('extensionDate').min=addDays(r.due,1);$('extensionReason').value='';$('extensionInfo').textContent=`${r.client} · Vencimiento actual: ${r.due}. Se sugieren 15 días más.`;$('extensionError').textContent='';$('extensionDialog').showModal();break;case 'details':openReservationDetail(r);break;case 'notify':openReservationNotification(r);break;case 'edit':openEditor(r);break;case 'delete':await removeReservation(r,false);break;case 'purge':await removeReservation(r,true);break;} }
 // One policy shared by rendering and delegated action dispatch.
 function reservationActionAllowed(record, action) {
   const active = !isHistorical(record);
@@ -1487,6 +1589,8 @@ function reservationActionAllowed(record, action) {
     case 'notify': return active && Boolean(whatsappLink(phoneKey(record.phone), ''));
     case 'pay': case 'edit': case 'delete': case 'extend': return active;
     case 'nonPickup': return active && canMarkNonPickup(record);
+    case 'changePickup': return historyState(record) === 'nonPickup' &&
+      Number.isSafeInteger(balance(record)) && balance(record) > 0;
     case 'purge': return isHistorical(record);
     default: return false;
   }
@@ -1500,6 +1604,7 @@ reservationMenu.hidden = true;
 document.body.append(reservationMenu);
 let reservationMenuTrigger = null;
 const reservationMenuOptions = [
+  ['changePickup', 'Cambiar estado', '<path d="M3 12a9 9 0 1 0 3-6L3 9m0-6v6h6M12 7v5l3 2"/>'],
   ['notify', 'Notificar', '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/>'],
   ['extend', 'Extender', '<path d="M8 2v4m8-4v4M3 10h18M16 16v6m-3-3h6"/><path d="M10 22H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v6"/>'],
   ['edit', 'Editar', '<path d="m16 3 5 5M4 16 17 3a2.1 2.1 0 0 1 3 3L7 19l-4 1z"/>'],

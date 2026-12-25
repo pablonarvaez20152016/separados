@@ -31,4 +31,29 @@
     <button type="button" class="secondary editor-close" data-close="detailDialog" aria-label="Cerrar detalle" autofocus><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="m9 9 6 6m0-6-6 6"/></svg></button></div>
   </header>
   <div id="detailContent"></div>
-</dialog><!-- Iconos Lucide. Consulta LICENSE-lucide.txt. --><script src="app.js" defer></script></body></html>
+</dialog>
+<dialog id="changePickupDialog" aria-labelledby="changePickupTitle">
+  <form id="changePickupForm">
+    <h2 id="changePickupTitle">Cambiar estado de «No retirado»</h2>
+    <p id="changePickupInfo"></p>
+    <label>Nuevo estado
+      <select id="changePickupMode" required>
+        <option value="active">Reactivar en Separados</option>
+        <option value="withdrawn">Registrar pago y retiro</option>
+      </select>
+    </label>
+    <p id="changePickupHint" class="field-help" role="status"></p>
+    <label>Comentario del cambio
+      <textarea id="changePickupComment" rows="3" maxlength="600" required></textarea>
+    </label>
+    <div id="pickupReceipt" hidden>
+      <label><input type="checkbox" id="pickupPaid"> <span id="pickupPaidLabel"></span></label>
+    </div>
+    <p id="changePickupError" class="error" role="alert"></p>
+    <div class="actions">
+      <button type="button" class="secondary" data-close="changePickupDialog">Cancelar</button>
+      <button type="submit" id="savePickupChange">Reactivar</button>
+    </div>
+  </form>
+</dialog>
+<!-- Iconos Lucide. Consulta LICENSE-lucide.txt. --><script src="app.js" defer></script></body></html>
