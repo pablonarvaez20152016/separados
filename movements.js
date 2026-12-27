@@ -1,0 +1,372 @@
+﻿'use strict';
+const Movements = (() => {
+  const DAILY_BASE = 200000;
+  const types = {digitalDetail:'Pago digital desglosado',sale:'Venta total',initial:'Saldo inicial',income:'Otro ingreso',expense:'Gasto / salida',adjustUp:'Ajuste de entrada',adjustDown:'Ajuste de salida'};
+  const date = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value+'T00:00:00Z')) && new Date(value+'T00:00:00Z').toISOString().slice(0,10)===value;
+  const amount = value => Number.isSafeInteger(value) && value >= 0;
+  function normalizeDigitalRows(rows) {
+    const unique=new Map();
+    for(const r of rows)if(r&&typeof r.id==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(r.id)&&amount(r.amount)&&r.amount>0&&!unique.has(r.id))unique.set(r.id,{id:r.id,amount:r.amount,payer:String(r.payer||'').slice(0,160),reference:String(r.reference||'').slice(0,80),verified:r.verified===true});
+    return [...unique.values()];
+  }
+  function mergeDigitalRows(previous,incoming,excluded=[]) {
+    const matches=(a,b)=>a.id===b.id||a.reference&&b.reference&&a.reference.toUpperCase()===b.reference.toUpperCase();
+    const rows=[];
+    for(const row of normalizeDigitalRows([...previous,...incoming])) {
+      if(excluded.some(x=>matches(x,row)))continue;
+      const index=rows.findIndex(x=>matches(x,row));if(index<0)rows.push(row);else rows[index]=row;
+    }
+    // New copies of an existing ID replace its stored metadata.
+    for(const row of normalizeDigitalRows(incoming)){const index=rows.findIndex(x=>matches(x,row));if(index>=0)rows[index]=row;}
+    return rows;
+  }
+  function normalize(value={}) {
+    return {baseRules:(Array.isArray(value?.baseRules)?value.baseRules:[]).filter(r=>r&&date(r.date)&&typeof r.enabled==='boolean'&&amount(r.amount)).map(r=>({date:r.date,enabled:r.enabled,amount:r.amount})),entries:(Array.isArray(value?.entries)?value.entries:[]).filter(r=>r && typeof r.id==='string' && date(r.date) && Object.hasOwn(types,r.type) && ['cash','digital'].includes(r.account) && amount(r.amount) && r.amount>0).map(r=>({id:r.id,date:r.date,type:r.type,account:r.account,amount:r.amount,description:String(r.description||'').slice(0,200),user:String(r.user||'').slice(0,80)})),
+      digital:(Array.isArray(value?.digital)?value.digital:[]).filter(r=>r && date(r.date) && amount(r.amount)).map(r=>({date:r.date,amount:Array.isArray(r.rows)?normalizeDigitalRows(r.rows).reduce((n,row)=>n+row.amount,0):r.amount,account:String(r.account||''),updated:String(r.updated||''),user:String(r.user||'').slice(0,80),...(Array.isArray(r.rows)?{rows:normalizeDigitalRows(r.rows)}:{})})),
+      closings:(Array.isArray(value?.closings)?value.closings:[]).filter(r=>r && date(r.date) && amount(r.counted)).map(r=>({date:r.date,counted:r.counted,...(amount(r.digitalTotal)?{digitalTotal:r.digitalTotal}:{}),baseAmount:amount(r.baseAmount)?r.baseAmount:0,user:String(r.user||'').slice(0,80)}))};
+  }
+  function baseConfig(state,day) {
+    return (state.baseRules||[]).filter(r=>r.date<=day).sort((a,b)=>a.date.localeCompare(b.date)).at(-1)||{enabled:false,amount:DAILY_BASE};
+  }
+  function dailyBase(state, day) {
+    const latestRule=[...(state.baseRules||[])].sort((a,b)=>a.date.localeCompare(b.date)).at(-1);
+    if(!latestRule?.enabled)return 0;
+    const config=baseConfig(state,day);
+    if(!config.enabled)return 0;
+    if(state.entries.some(r=>r.date===day&&r.type==='initial'&&r.account==='cash'))return 0;
+    const closing=state.closings.find(r=>r.date===day);
+    if(amount(closing?.baseAmount))return closing.baseAmount;
+    return config.amount;
+  }
+  function closingDigital(state, day) {
+    const recorded=state.digital.filter(r=>r.date===day).reduce((n,r)=>n+r.amount,0)+state.entries.filter(r=>r.date===day&&r.type==='digitalDetail').reduce((n,r)=>n+r.amount,0);
+    const closing=state.closings.find(r=>r.date===day);
+    const pending=Math.max(0,(closing?.digitalTotal??recorded)-recorded);
+    return {recorded,pending,total:recorded+pending};
+  }
+  function previewClosing(state, day, digitalTotal) {
+    if(!date(day)||!amount(digitalTotal))throw Error('Revisa la fecha y el total digital.');
+    const recorded=closingDigital(state,day).recorded;
+    if(digitalTotal<recorded)throw Error('El total digital no puede ser menor que los pagos ya registrados. Revisa esos registros.');
+    const preview={...state,closings:[...state.closings.filter(r=>r.date!==day),{date:day,counted:0,digitalTotal,baseAmount:dailyBase(state,day)}]};
+    return {recorded,pending:digitalTotal-recorded,day:totals(preview,day),balance:totals(preview,day)};
+  }
+  function totals(state, day, cumulative=false) {
+    let sales=0,cash=0,digital=0,expenses=0;
+    const include=d=>cumulative?d<=day:d===day;
+    for(const r of state.entries.filter(r=>include(r.date))) {
+      if(r.type==='digitalDetail') continue;
+      if(r.type==='sale') {sales+=r.amount;cash+=r.amount;continue;}
+      const sign=['expense','adjustDown'].includes(r.type)?-1:1;
+      if(r.account==='cash') cash+=sign*r.amount; else digital+=sign*r.amount;
+      if(r.type==='expense') expenses+=r.amount;
+    }
+    const days=new Set([...state.digital,...state.entries,...state.closings].filter(r=>include(r.date)).map(r=>r.date));
+    const verified=[...days].reduce((n,d)=>n+closingDigital(state,d).total,0);
+    cash-=verified;digital+=verified;
+    const firstDay=[...state.entries,...state.digital,...state.closings].map(r=>r.date).filter(d=>d<=day).sort()[0]||day;
+    cash+=cumulative?(state.entries.some(r=>r.date<=day&&r.type==='initial'&&r.account==='cash')?0:dailyBase(state,firstDay)):dailyBase(state,day);
+    const missing=[...new Set(state.entries.filter(r=>include(r.date)&&r.type==='sale').map(r=>r.date))].filter(d=>!state.digital.some(r=>r.date===d)&&!state.closings.some(r=>r.date===d&&amount(r.digitalTotal)));
+    return {sales,verified,cash,digital,expenses,total:cash+digital,missing};
+  }
+  function parse(value, zero=false) {
+    const raw=String(value).trim();
+    if(!/^(?:\d+|\d{1,3}(?:\.\d{3})+)$/.test(raw)) throw Error('Ingresa pesos enteros, sin decimales.');
+    const n=Number(raw.replace(/\./g,''));if(!amount(n)||(!zero&&n===0)) throw Error('Ingresa un valor válido '+(zero?'desde cero.':'mayor que cero.'));return n;
+  }
+  function ledger(state, day) {
+    const snapshot=state.digital.find(r=>r.date===day);
+    const reconciliation=closingDigital(state,day);
+    let remaining=reconciliation.total;
+    const rows=state.entries.filter(r=>r.date===day).map(r=>{
+      const deduction=r.type==='sale'?Math.min(remaining,r.amount):0;
+      remaining-=deduction;
+      const signed=['expense','adjustDown'].includes(r.type)?-r.amount:r.amount-deduction;
+      return {...r,key:'entry:'+r.id,concept:r.description||types[r.type],category:types[r.type],
+        account:r.type==='digitalDetail'?'digital':r.type==='sale'?'cash':r.account,entry:Math.max(0,signed),exit:Math.max(0,-signed),
+        note:r.type==='sale'?'Total registrado: '+r.amount+' COP · Digital descontado: '+deduction+' COP':''};
+    });
+    if(dailyBase(state,day)) rows.unshift({key:'base:'+day,date:day,type:'dailyBase',account:'cash',category:'Base de caja',concept:'Base diaria de caja',entry:dailyBase(state,day),exit:0,user:'',note:'',synthetic:true});
+    if(snapshot?.rows) for(const payment of snapshot.rows) rows.push({key:'digital:'+day+':'+payment.id,date:day,type:'digitalDaily',account:'digital',category:'Digital del d\u00eda',concept:payment.payer||'Pago digital',entry:payment.amount,exit:0,user:snapshot.user,note:(payment.verified?'Verificado en Nequi (manual)':'Detectado por correo')+(payment.reference?' \u00b7 Ref.: '+payment.reference:''),synthetic:true});
+    else if(snapshot) rows.push({key:'digital:'+day,date:day,type:'digitalDaily',account:'digital',category:'Digital del día',concept:'Pagos digitales verificados del día',entry:snapshot.amount,exit:0,user:snapshot.user,note:'Resumen de Gmail. Actualizar desde Pagos digitales.',synthetic:true});
+    if(reconciliation.pending) rows.push({key:'closing:'+day,date:day,type:'closingDigital',account:'digital',category:'Digital pendiente de desglose',concept:'Digital de cierre pendiente de desglose',entry:reconciliation.pending,exit:0,user:state.closings.find(r=>r.date===day)?.user||'',note:'Diferencia del cierre. Se reduce al registrar pagos digitales faltantes.',synthetic:true});
+    if(remaining) rows.push({key:'reconcile:'+day,date:day,type:'reconcile',account:'cash',category:'Conciliación',concept:'Digital superior al total de ventas registrado',entry:0,exit:remaining,user:'',note:'Compensa la distribución; revisa las ventas registradas.',synthetic:true});
+    return rows;
+  }
+  return {types,date,normalize,totals,parse,ledger,closingDigital,previewClosing,mergeDigitalRows,dailyBase,baseConfig,DAILY_BASE};
+})();
+let movementBusy=false;
+let movementDescriptionVisible=false;
+let movementDateEditing=false;
+const movementOmitted=new Set();
+const movementValueSelection=new Map(),movementValueCells=new Map();
+let movementSelectionContext='',movementSelectionAnchor='';
+let movementDrag=null;
+let movementDigitalExpanded=false,movementDigitalToggle=null;
+const movementValueRowPositions=new Map();
+const movementValueColumnPositions={entry:0,exit:1,balance:2};
+function updateMovementSelection() {
+  for(const [id,item] of movementValueCells){const selected=movementValueSelection.has(id);item.button.setAttribute('aria-pressed',String(selected));item.button.className='mv-value-select'+(selected?' is-selected':'');}
+  $('mvSelectionBar').hidden=movementValueSelection.size===0;
+  if(!movementValueSelection.size){$('mvSelectionSummary').textContent='';return;}
+  const sum=[...movementValueSelection.values()].reduce((n,value)=>n+BigInt(value),0n);
+  const formatted=Number.isSafeInteger(Number(sum))?money(Number(sum)):sum.toLocaleString('es-CO',{style:'currency',currency:'COP',maximumFractionDigits:0});
+  $('mvSelectionSummary').textContent='Seleccionados: '+formatInteger(movementValueSelection.size)+' \u00b7 Suma: '+formatted;
+}
+function clearMovementSelection() {movementDrag=null;movementValueSelection.clear();movementSelectionAnchor='';updateMovementSelection();}
+function selectMovementValue(id,event={}) {
+  const item=movementValueCells.get(id);if(!item)return;
+  const anchor=movementValueCells.get(movementSelectionAnchor);
+  if(event.shiftKey&&anchor&&anchor.column===item.column){
+    const keys=[...movementValueCells].filter(([,v])=>v.column===item.column).map(([key])=>key);
+    const a=keys.indexOf(movementSelectionAnchor),b=keys.indexOf(id);
+    for(const key of keys.slice(Math.min(a,b),Math.max(a,b)+1))movementValueSelection.set(key,movementValueCells.get(key).value);
+  }else if(movementValueSelection.has(id))movementValueSelection.delete(id);
+  else movementValueSelection.set(id,item.value);
+  movementSelectionAnchor=id;updateMovementSelection();
+}
+function beginMovementDrag(id,event) {
+  if(event.pointerType!=='mouse'||event.button!==0)return;
+  const item=movementValueCells.get(id);if(!item)return;
+  event.preventDefault();item.button.focus();
+  if(event.shiftKey){selectMovementValue(id,event);return;}
+  movementDrag={startRow:item.rowIndex,startColumn:movementValueColumnPositions[item.column],base:event.ctrlKey||event.metaKey?new Map(movementValueSelection):new Map(),before:new Map(movementValueSelection),anchor:movementSelectionAnchor};
+  extendMovementDrag(item.rowIndex,item.column,event);
+  movementSelectionAnchor=id;
+}
+function extendMovementDrag(rowIndex,column,event) {
+  if(!movementDrag||event.pointerType!=='mouse')return;
+  if(!(event.buttons&1)){movementDrag=null;return;}
+  const colIndex=movementValueColumnPositions[column],drag=movementDrag;
+  movementValueSelection.clear();for(const [key,value] of drag.base)movementValueSelection.set(key,value);
+  for(const [key,item] of movementValueCells){const col=movementValueColumnPositions[item.column];if(item.rowIndex>=Math.min(drag.startRow,rowIndex)&&item.rowIndex<=Math.max(drag.startRow,rowIndex)&&col>=Math.min(drag.startColumn,colIndex)&&col<=Math.max(drag.startColumn,colIndex))movementValueSelection.set(key,item.value);}
+  updateMovementSelection();
+}
+function finishMovementDrag(cancel=false) {
+  if(cancel&&movementDrag){movementValueSelection.clear();for(const [id,value] of movementDrag.before)movementValueSelection.set(id,value);movementSelectionAnchor=movementDrag.anchor;updateMovementSelection();}
+  movementDrag=null;
+}
+function movementValueCell(tr,row,column,value,cls,label) {
+  const td=mvNode('td',undefined,'mv-money '+(cls||''));tr.append(td);
+  td.onpointerenter=e=>extendMovementDrag(movementValueRowPositions.get(row.key),column,e);
+  if(value===null){td.textContent='\u2014';return;}
+  const id=row.key+':'+column,button=mvNode('button',money(value),'mv-value-select');button.type='button';
+  button.setAttribute('aria-label','Seleccionar '+label+': '+money(value)+' \u00b7 '+row.concept);
+  button.setAttribute('title','Arrastra con el bot\u00f3n izquierdo para sumar un rango. Ctrl: agregar otro rango.');
+  button.onpointerdown=e=>beginMovementDrag(id,e);
+  button.ondragstart=e=>e.preventDefault();
+  button.onclick=e=>{if(e.detail===0||e.pointerType==='touch'||e.pointerType==='pen')selectMovementValue(id,e);};
+  td.append(button);movementValueCells.set(id,{button,value,column,rowIndex:movementValueRowPositions.get(row.key)});
+}
+function mvNode(tag,text,cls) {const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;}
+function setMovementSaveLabel(label) { $('mvSave').setAttribute('aria-label',label);$('mvSave').setAttribute('title',label); }
+function setMovementDescription(show) { movementDescriptionVisible=show; $('mvDescriptionDetails').hidden=!show;$('mvDescriptionToggle').setAttribute('aria-expanded',String(show)); }
+function updateMovementDate() {
+  const editing=movementDateEditing||!!$('mvId').value;
+  $('mvDateDisplay').hidden=editing;
+  $('mvDate').hidden=!editing;$('mvDate').readOnly=!editing;$('mvDate').required=editing;
+  $('mvDateText').hidden=editing;$('mvDateText').textContent=formatCivilDate($('mvDate').value);
+  $('mvDateText').dateTime=$('mvDate').value;
+}
+function resetMovementForm() {
+  movementDateEditing=false;
+  $('mvForm').reset();setMovementDescription(movementDescriptionVisible);$('mvId').value='';$('mvDate').value=DigitalPayments.civilDate();
+  $('mvFormTitle').textContent='Registrar movimiento';setMovementSaveLabel('Agregar movimiento');$('mvCancel').hidden=true;updateMovementType();updateMovementDate();
+}
+function updateMovementType() {const type=$('mvType').value;$('mvAccountLabel').hidden=['sale','digitalDetail'].includes(type);}
+async function persistMovements(next) {
+  if(!key || movementBusy) throw Error('Espera a que termine el guardado.');
+  movementBusy=true;const previous=movements;movements=Movements.normalize(next);
+  for(const id of ['mvSave','mvCloseSave','mvCloseCancel','mvCloseBack','mvDigitalTotal','mvCounted','mvOpenClosing']) $(id).disabled=true;
+  try {await save();}catch(e){movements=previous;throw e;}finally{movementBusy=false;for(const id of ['mvSave','mvCloseSave','mvCloseCancel','mvCloseBack','mvDigitalTotal','mvCounted','mvOpenClosing']) $(id).disabled=false;}
+}
+async function saveMovementDigital(day,amount,account,updated,rows,excluded=[]) {
+  if(!Movements.date(day)||!Number.isSafeInteger(amount)||amount<0)throw Error('Resumen digital inválido.');
+  const previous=movements.digital.find(r=>r.date===day);
+  if(previous && previous.account!==account && rows!==undefined)throw Error('El d\u00eda ya tiene digitales de otra cuenta. Revisa la configuraci\u00f3n.');
+  if(previous && previous.account!==account && !confirm('El resumen anterior pertenece a otra cuenta. ¿Reemplazarlo por la cuenta actual?')) return;
+  if(rows!==undefined&&movements.closings.some(r=>r.date===day)) {rows=Movements.mergeDigitalRows(previous?.rows||[],rows,excluded);amount=rows.reduce((n,row)=>n+row.amount,0);}
+  if(!Number.isSafeInteger(amount))throw Error('El acumulado digital supera el l\u00edmite permitido.');
+  await persistMovements({...movements,digital:[...movements.digital.filter(r=>r.date!==day),{date:day,amount,account,updated,user:typeof seller==='string'?seller:'',...(rows!==undefined?{rows}:{} )}]});
+}
+let movementClosingDay='';
+function movementDifference() {
+  if(!movementClosingDay)return;
+  try {
+    const preview=Movements.previewClosing(movements,movementClosingDay,Movements.parse($('mvDigitalTotal').value,true));
+    const rows=[['Base de caja',Movements.dailyBase(movements,movementClosingDay)||movements.entries.filter(r=>r.date===movementClosingDay&&r.type==='initial'&&r.account==='cash').reduce((n,r)=>n+r.amount,0)],['Ventas del d\u00eda',preview.day.sales],['Digital registrado',preview.recorded],['Digital pendiente de desglose',preview.pending],['Efectivo de ventas',preview.day.sales-preview.recorded-preview.pending],['Gastos del d\u00eda',preview.day.expenses],['Efectivo esperado al cierre',preview.balance.cash]];
+    $('mvCloseSummary').replaceChildren();
+    for(const [label,value] of rows){const row=mvNode('div');row.append(mvNode('span',label),mvNode('strong',money(value)));$('mvCloseSummary').append(row);}
+    $('mvCloseError').textContent='';$('mvCloseSave').disabled=movementBusy;
+    if($('mvCounted').value.trim()) {const diff=Movements.parse($('mvCounted').value,true)-preview.balance.cash;$('mvDifference').textContent=diff===0?'Coincide':(diff>0?'Sobrante: ':'Faltante: ')+money(Math.abs(diff));}
+    else $('mvDifference').textContent='';
+    return preview;
+  }catch(error){$('mvCloseError').textContent=error.message;$('mvCloseSave').disabled=true;$('mvCloseSummary').replaceChildren();$('mvDifference').textContent='';return null;}
+}
+function openMovementClosing(day=$('mvDay').value) {
+  if(!key||movementBusy||!Movements.date(day))return;
+  movementClosingDay=day;
+  const closing=movements.closings.find(r=>r.date===day);
+  $('mvCloseDate').textContent=formatCivilDate(day);
+  $('mvDigitalTotal').value=formatInteger(Movements.closingDigital(movements,day).total);
+  $('mvCounted').value=closing?formatInteger(closing.counted):'';
+  movementDifference();$('mvClosing').showModal();
+}
+function renderMovements() {
+  if(!$('mvDay').value) $('mvDay').value=DigitalPayments.civilDate();
+  if(!$('mvDate').value) resetMovementForm();
+  const day=$('mvDay').value;if(!Movements.date(day))return;
+  updateMovementDate();
+  const t=Movements.totals(movements,day), b=Movements.totals(movements,day,true);
+  function cards(id,items) {const target=$(id);target.replaceChildren();for(const [label,value] of items){const box=mvNode('div');box.append(mvNode('span',label),mvNode('strong',money(value)));target.append(box);}}
+  cards('mvBalances',[['Efectivo esperado',b.cash],['Digital esperado',b.digital],['Total disponible esperado',b.total]]);
+  renderMovementTable(day);
+
+}
+// Bind after app.js has initialized its shared state.
+function renderMovementSettings() {
+  const config=Movements.baseConfig(movements,DigitalPayments.civilDate());
+  $('mvBaseEnabled').checked=config.enabled;$('mvBaseAmount').value=formatInteger(config.amount);
+  $('mvBaseAmountField').hidden=!config.enabled;$('mvBaseAmount').required=config.enabled;
+  $('mvBaseMessage').textContent='';
+}
+function initializeMovements() {
+  $('mvEditDate').onclick=()=>{if(!key||movementBusy)return;movementDateEditing=true;updateMovementDate();$('mvDate').focus();};
+  document.addEventListener('pointerdown',event=>{
+    if(!movementValueSelection.size || event.button!==0)return;
+    if(!event.target?.closest?.('#movementsView .mv-value-select'))clearMovementSelection();
+  });
+  document.addEventListener('pointerup',()=>finishMovementDrag());
+  document.addEventListener('pointercancel',()=>finishMovementDrag(true));
+  globalThis.addEventListener?.('blur',()=>finishMovementDrag());
+  $('mvClearValueSelection').onclick=clearMovementSelection;
+  $('mvBaseEnabled').onchange=()=>{$('mvBaseAmountField').hidden=!$('mvBaseEnabled').checked;$('mvBaseAmount').required=$('mvBaseEnabled').checked;};
+  $('mvBaseForm').onsubmit=async e=>{
+    e.preventDefault();if(!key||movementBusy)return;
+    $('mvBaseSave').disabled=true;
+    try {const date=DigitalPayments.civilDate(),enabled=$('mvBaseEnabled').checked;
+      const amount=enabled?Movements.parse($('mvBaseAmount').value):Movements.baseConfig(movements,date).amount;
+      await persistMovements({...movements,baseRules:[...(movements.baseRules||[]).filter(r=>r.date!==date),{date,enabled,amount}]});
+      $('mvBaseMessage').textContent='Configuraci\u00f3n guardada.';
+    }catch(error){$('mvBaseMessage').textContent=error.message||'No se pudo guardar.';}
+    finally{$('mvBaseSave').disabled=false;}
+  };
+
+  $('mvOpenClosing').onclick=()=>openMovementClosing();
+  $('mvDigitalTotal').oninput=movementDifference;
+  $('mvClosing').addEventListener('close',()=>{movementClosingDay='';$('mvCloseForm').reset();$('mvCloseSummary').replaceChildren();$('mvCloseError').textContent='';$('mvDifference').textContent='';$('mvOpenClosing').focus();});
+  $('mvClosing').addEventListener('cancel',e=>{if(movementBusy)e.preventDefault();});
+  $('mvDescriptionToggle').onclick=()=>{const show=$('mvDescriptionDetails').hidden;setMovementDescription(show);if(show)$('mvDescription').focus();};
+  $('mvType').onchange=updateMovementType;$('mvCancel').onclick=resetMovementForm;
+  $('mvDay').onchange=()=>{if(!Movements.date($('mvDay').value))return;renderMovements();if(!$('mvId').value){$('mvDate').value=$('mvDay').value;updateMovementDate();}};
+  $('mvSearch').oninput=()=>renderMovementTable($('mvDay').value);
+  for(const id of ['mvFilterType','mvFilterAccount','mvFilterCategory','mvOrder']) $(id).onchange=()=>renderMovementTable($('mvDay').value);
+  $('mvClearOmitted').onclick=()=>{movementOmitted.clear();renderMovementTable($('mvDay').value);};$('mvCounted').oninput=movementDifference;
+  $('mvForm').onsubmit=async e=>{e.preventDefault();if(!key||movementBusy)return;
+    try {const type=$('mvType').value,date=$('mvDate').value,account=type==='digitalDetail'?'digital':type==='sale'?'cash':$('mvAccount').value;
+      if(!Movements.date(date)||!Object.hasOwn(Movements.types,type)||!['cash','digital'].includes(account))throw Error('Revisa fecha, tipo y medio.');
+      const id=$('mvId').value||crypto.randomUUID(), row={id,date,type,account,amount:Movements.parse($('mvAmount').value),description:$('mvDescription').value.trim(),user:movements.entries.find(r=>r.id===id)?.user||(typeof seller==='string'?seller:'')};
+      const entries=[...movements.entries.filter(r=>r.id!==id),row];
+      if(!Number.isSafeInteger(entries.reduce((n,r)=>n+r.amount,0)))throw Error('El acumulado supera el límite permitido.');
+      await persistMovements({...movements,entries});$('mvDay').value=date;resetMovementForm();$('mvDate').value=date;renderMovements();$('mvMessage').textContent='';
+    }catch(err){$('mvMessage').textContent=err.message||'No se pudo guardar.';}
+  };
+  $('mvCloseForm').onsubmit=async e=>{
+    e.preventDefault();if(!key||movementBusy||!movementClosingDay)return;
+    const preview=movementDifference();if(!preview)return;
+    try {const date=movementClosingDay,digitalTotal=Movements.parse($('mvDigitalTotal').value,true);
+      if(!$('mvCounted').value.trim()&&preview.balance.cash<0)throw Error('El efectivo esperado es negativo. Revisa los registros o ingresa el efectivo contado.');
+      const counted=$('mvCounted').value.trim()?Movements.parse($('mvCounted').value,true):preview.balance.cash;
+      await persistMovements({...movements,closings:[...movements.closings.filter(r=>r.date!==date),{date,counted,digitalTotal,baseAmount:Movements.dailyBase(movements,date),user:typeof seller==='string'?seller:''}]});
+      $('mvClosing').close();renderMovements();$('mvMessage').textContent='';
+    }catch(error){$('mvCloseError').textContent=error.message||'No se pudo terminar el cierre.';}
+  };
+}
+function editMovement(r) {
+  if(movementBusy||!key)return;
+  for(const [id,value] of Object.entries({Id:r.id,Date:r.date,Type:r.type,Account:r.account,Amount:formatInteger(r.amount),Description:r.description})) $('mv'+id).value=value;
+  setMovementDescription(movementDescriptionVisible||!!r.description);$('mvFormTitle').textContent='Editar movimiento';setMovementSaveLabel('Guardar cambios');$('mvCancel').hidden=false;updateMovementType();updateMovementDate();$('mvAmount').focus();
+}
+async function deleteMovement(r) {
+  if(!key||movementBusy||!confirm('¿Eliminar '+Movements.types[r.type]+' por '+money(r.amount)+'? Cambiará el saldo.'))return;
+  try {await persistMovements({...movements,entries:movements.entries.filter(x=>x.id!==r.id)});if($('mvId').value===r.id)resetMovementForm();movementOmitted.delete(r.key);renderMovements();$('mvMessage').textContent='Movimiento eliminado.';}
+  catch {$('mvMessage').textContent='No se pudo eliminar.';}
+}
+function movementActionIcon(label,kind,handler) {
+  const paths={edit:'M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7M16 3l5 5M10 14l3-1 9-9-3-3-9 9-1 4',delete:'M3 6h18M9 6V4h6v2M5 6l1 14h12l1-14M10 10v6M14 10v6',closing:'M8 7h8M8 11h3M8 16l3 3 5-5M4 3h16v18H4z',mail:'M3 5h18v14H3zM3 5l9 7 9-7',automatic:'M12 3v3M12 18v3M3 12h3M18 12h3M6 6l2 2M16 16l2 2M6 18l2-2M16 8l2-2M9 9h6v6H9z'};
+  const button=mvNode(handler?'button':'span',undefined,'secondary mv-action-icon'+(kind==='delete'?' mv-delete':''));
+  if(handler){button.type='button';button.onclick=handler;button.disabled=movementBusy;}
+  else button.setAttribute('role','img');
+  button.setAttribute('aria-label',label);button.setAttribute('title',label);
+  const ns='http://www.w3.org/2000/svg',svg=document.createElementNS(ns,'svg'),path=document.createElementNS(ns,'path');
+  for(const [name,value] of Object.entries({width:'18',height:'18',viewBox:'0 0 24 24',fill:'none',stroke:'currentColor','stroke-width':'1.8','stroke-linecap':'round','stroke-linejoin':'round','aria-hidden':'true'}))svg.setAttribute(name,value);
+  path.setAttribute('d',paths[kind]);svg.append(path);button.append(svg);return button;
+}
+function groupMovementDigitals(rows) {
+  const digital=rows.filter(r=>['digitalDaily','digitalDetail','closingDigital'].includes(r.type));
+  if(!digital.length)return rows;
+  const active=digital.filter(r=>!movementOmitted.has(r.key));
+  const group={key:digital.length===1?digital[0].key:'digital-group:'+digital[0].date,date:digital[0].date,type:'digitalGroup',account:'digital',category:'Ventas digitales',concept:'Ventas digitales ('+digital.length+')',entry:active.reduce((n,r)=>n+r.entry,0),exit:active.reduce((n,r)=>n+r.exit,0),user:'',note:'',synthetic:true,groupRows:digital,groupOmitted:active.length===0};
+  return [...rows.filter(r=>!digital.includes(r)),group];
+}
+function toggleMovementDigitals(day) {movementDigitalExpanded=!movementDigitalExpanded;renderMovementTable(day);movementDigitalToggle?.focus();}
+function movementDigitalDetails(group,day) {
+  const tr=mvNode('tr',undefined,'mv-digital-detail-row'),td=mvNode('td');td.colSpan=11;tr.append(td);
+  const table=mvNode('table',undefined,'mv-digital-details-table');table.id='mvDigitalDetails';table.setAttribute('aria-label','Registros de ventas digitales');
+  const head=mvNode('thead'),header=mvNode('tr');
+  for(const title of ['Concepto','Tipo','Valor','Usuario','Omit.','Acciones']){const th=mvNode('th',title);th.setAttribute('scope','col');header.append(th);}head.append(header);table.append(head);
+  const body=mvNode('tbody');table.append(body);
+  for(const r of group.groupRows){const row=mvNode('tr',undefined,movementOmitted.has(r.key)?'mv-omitted':'');
+    const concept=mvNode('td',r.concept);if(r.note)concept.append(mvNode('span',r.note,'dp-meta'));row.append(concept);
+    row.append(mvNode('td',r.type==='closingDigital'?'Pendiente de desglose':r.type==='digitalDetail'?'Digital desglosado':'Pago digital'),mvNode('td',money(r.entry-r.exit),'mv-money'),mvNode('td',r.user||'\u2014'));
+    const omit=mvNode('td'),label=mvNode('label',undefined,'mv-omit-label'),check=mvNode('input');check.type='checkbox';check.checked=movementOmitted.has(r.key);check.setAttribute('aria-label','Omitir '+r.concept);check.onchange=()=>{if(check.checked)movementOmitted.add(r.key);else movementOmitted.delete(r.key);renderMovementTable(day);};label.append(check);omit.append(label);row.append(omit);
+    const actions=mvNode('td'),buttons=mvNode('div',undefined,'mv-action-group');actions.append(buttons);row.append(actions);
+    if(!r.synthetic)buttons.append(movementActionIcon('Editar '+r.concept,'edit',()=>editMovement(r)),movementActionIcon('Eliminar '+r.concept,'delete',()=>deleteMovement(r)));
+    else if(r.type==='closingDigital')buttons.append(movementActionIcon('Ver cierre','closing',()=>openMovementClosing(r.date)));
+    else buttons.append(movementActionIcon('Ver pagos digitales','mail',()=>{showView('digitalPaymentsView');$('dpDate').value=r.date;$('dpDate').dispatchEvent(new Event('change'));}));
+    body.append(row);
+  }
+  td.append(table);return tr;
+}
+function renderMovementTable(day) {
+  finishMovementDrag();movementValueRowPositions.clear();
+  const selectionContext=JSON.stringify([day,$('mvSearch').value,$('mvFilterType').value,$('mvFilterAccount').value,$('mvFilterCategory').value]);
+  if(selectionContext!==movementSelectionContext){movementValueSelection.clear();movementSelectionAnchor='';movementSelectionContext=selectionContext;movementDigitalExpanded=false;}
+  movementValueCells.clear();
+  const q=$('mvSearch').value.trim().toLocaleLowerCase('es');
+  const filteredRows=Movements.ledger(movements,day).filter(r=>(!q||(r.concept+' '+r.note).toLocaleLowerCase('es').includes(q))&&
+    (!$('mvFilterType').value||r.type===$('mvFilterType').value)&&(!$('mvFilterAccount').value||r.account===$('mvFilterAccount').value)&&
+    (!$('mvFilterCategory').value||r.category===$('mvFilterCategory').value));
+  const rows=groupMovementDigitals(filteredRows);movementDigitalToggle=null;
+  let balance=0,entry=0,exit=0;
+  const calculated=rows.map(r=>{if(!(r.groupRows?r.groupOmitted:movementOmitted.has(r.key))){entry+=r.entry;exit+=r.exit;balance+=r.entry-r.exit;}return {...r,balance};});
+  if($('mvOrder').value!=='asc')calculated.reverse();
+  calculated.forEach((row,index)=>movementValueRowPositions.set(row.key,index));
+  const list=$('mvList');list.replaceChildren();
+  function cell(tr,text,cls){const td=mvNode('td',text,cls);tr.append(td);return td;}
+  if(!calculated.length){const tr=mvNode('tr');const td=cell(tr,'No hay registros para esta fecha y estos filtros.','dp-empty');td.colSpan=11;list.append(tr);}
+  const typeLabels={...Movements.types,dailyBase:'Base diaria',digitalGroup:'Ingreso digital',digitalDaily:'Ingreso digital',closingDigital:'Digital de cierre',reconcile:'Ajuste de conciliación'};
+  for(const r of calculated){const tr=mvNode('tr',undefined,(r.groupRows?r.groupOmitted:movementOmitted.has(r.key))?'mv-omitted':'');
+    cell(tr,formatCivilDate(r.date));const concept=cell(tr,r.groupRows?undefined:r.concept,'mv-concept');
+    if(r.groupRows){const toggle=mvNode('button',(movementDigitalExpanded?'\u2212 ':'+ ')+r.concept,'mv-digital-toggle');toggle.type='button';toggle.setAttribute('aria-expanded',String(movementDigitalExpanded));if(movementDigitalExpanded)toggle.setAttribute('aria-controls','mvDigitalDetails');toggle.onclick=()=>toggleMovementDigitals(day);movementDigitalToggle=toggle;concept.append(toggle);tr.className+=' mv-digital-group';tr.onclick=e=>{if(!e.target?.closest?.('button,input,a,label'))toggleMovementDigitals(day);};}
+    if(r.note)concept.append(mvNode('span',r.type==='sale'?'Total: '+money(r.amount)+' · Digital: '+money(r.amount-r.entry):r.note,'dp-meta'));
+    cell(tr,typeLabels[r.type]);cell(tr,r.account==='cash'?'Caja / efectivo':'Nequi / digital');cell(tr,r.category);
+    movementValueCell(tr,r,'entry',r.entry||r.type==='digitalDaily'||r.groupRows?r.entry:null,'mv-in','entrada');
+    movementValueCell(tr,r,'exit',r.exit||null,'mv-out','salida');
+    movementValueCell(tr,r,'balance',r.balance,'','saldo acumulado');cell(tr,r.user||'\u2014');
+    const omitCell=cell(tr);const label=mvNode('label',undefined,'mv-omit-label');const checkbox=mvNode('input');checkbox.type='checkbox';checkbox.checked=r.groupRows?r.groupOmitted:movementOmitted.has(r.key);if(r.groupRows)checkbox.indeterminate=!r.groupOmitted&&r.groupRows.some(x=>movementOmitted.has(x.key));checkbox.setAttribute('aria-label','Omitir temporalmente '+r.concept+' del '+formatCivilDate(r.date));checkbox.onchange=()=>{for(const member of r.groupRows||[r]){if(checkbox.checked)movementOmitted.add(member.key);else movementOmitted.delete(member.key);}renderMovementTable(day);};label.append(checkbox);omitCell.append(label);
+    const actions=cell(tr,undefined,'mv-actions');
+    const actionGroup=mvNode('div',undefined,'mv-action-group');actions.append(actionGroup);
+    if(r.groupRows)actionGroup.append(movementActionIcon(movementDigitalExpanded?'Ocultar registros digitales':'Mostrar registros digitales','mail',()=>toggleMovementDigitals(day)));
+    else if(!r.synthetic) actionGroup.append(movementActionIcon('Editar '+r.concept,'edit',()=>editMovement(r)),movementActionIcon('Eliminar '+r.concept,'delete',()=>deleteMovement(r)));
+    else if(r.type==='dailyBase') actionGroup.append(movementActionIcon('Base autom\u00e1tica','automatic'));
+    else if(r.type==='closingDigital') actionGroup.append(movementActionIcon('Ver cierre','closing',()=>openMovementClosing(r.date)));
+    else actionGroup.append(movementActionIcon('Ver pagos digitales','mail',()=>{showView('digitalPaymentsView');$('dpDate').value=r.date;$('dpDate').dispatchEvent(new Event('change'));}));
+    list.append(tr);
+    if(r.groupRows&&movementDigitalExpanded)list.append(movementDigitalDetails(r,day));
+  }
+  $('mvTableTotals').textContent='Entradas: '+money(entry)+' · Salidas: '+money(exit)+' · Neto: '+money(balance)+(movementOmitted.size?' · Simulación con omisiones temporales.':'');
+  $('mvClearOmitted').hidden=!movementOmitted.size;
+  for(const id of movementValueSelection.keys()){if(!movementValueCells.has(id))movementValueSelection.delete(id);else movementValueSelection.set(id,movementValueCells.get(id).value);}
+  updateMovementSelection();
+}

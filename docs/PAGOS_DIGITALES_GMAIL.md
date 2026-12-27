@@ -31,3 +31,23 @@ Referencias: https://developers.google.com/identity/oauth2/web/guides/use-token-
 - Edge en perfil aislado, usando el sitio existente http://localhost:8000/: creación de bóveda ficticia, configuración cifrada, alcance exacto, rechazo de perfil incorrecto antes de listar, respuesta Gmail de prueba, sumas, verificar/excluir, reapertura de bóveda cifrada, filtro de búsqueda, expiración y limpieza al bloquear. No se usó el correo real ni se cambiaron datos reales.
 - Anchuras 320, 360, 390, 430, 768 y 1280 px con nombres largos; sin desplazamiento horizontal del documento o del módulo. Sin excepciones JavaScript.
 - Pendiente de autorización: conexión OAuth y consulta con el cliente Google Cloud real. Pendientes también dispositivos físicos, recorrido completo de teclado, zoom al 200 % y lector de pantalla.
+
+## Conexión requerida al ingresar
+
+Si hay Client ID y cuenta Gmail válidos guardados, al iniciar sesión (también al recuperar acceso) se abre Pagos digitales y se solicita autorización mediante Google Identity Services. La navegación hacia los demás módulos permanece en Pagos digitales hasta que exista un token vigente y el perfil de Google coincida con la cuenta configurada. Sin configuración no se bloquean los demás módulos: al abrir Pagos digitales se despliega la configuración y, al guardarla, se inicia la conexión.
+
+La autorización de Google requiere consentimiento y puede requerir un clic adicional en Conectar Gmail cuando el navegador bloquea ventanas emergentes. No hay reintentos automáticos repetidos tras cancelar o rechazar. Se conserva el alcance exclusivo gmail.readonly, la validación de perfil, la expiración y la limpieza al bloquear. Los tokens siguen solo en memoria. La obligación es un flujo de la aplicación local, no un permiso de servidor.
+
+Validación sintética: tests/digital-payments-connect.cjs (conexión configurada, guardado de configuración, carga diferida de GIS, ausencia de ventanas duplicadas, cancelación al bloquear, cuenta incorrecta y conexión exitosa) y prueba de navegación en tests/movements.cjs. Pendiente autorización con Google real y comprobación del bloqueo de ventanas en navegador.
+
+## Evitar selección repetida de cuenta
+
+La solicitud usa prompt vacío y mantiene login_hint con la cuenta configurada, en vez de forzar select_account en cada conexión. Si Google conserva sesión y autorización puede omitir la elección repetida. No se garantiza ausencia de ventana: el modelo de token utiliza popup, las autorizaciones expiran y Google puede solicitar ingreso o consentimiento. Tras recargar se obtiene una autorización nueva porque el token anterior solo estaba en memoria. Se mantiene la comprobación de perfil antes de leer correos.
+
+Referencia: https://developers.google.com/identity/oauth2/web/reference/js-reference#TokenClientConfig y https://developers.google.com/identity/oauth2/web/guides/use-token-model . Sintaxis y pruebas de conexión, pagos y movimientos correctas; pendiente validación con sesión Google real. Sin despliegue.
+
+## Visibilidad del total detectado
+
+El indicador Detectado por correo muestra **** por defecto y un botón de ojo para revelar u ocultar el importe. El estado se mantiene solo en memoria y vuelve a ocultarse al salir del módulo, cambiar de fecha o desconectar/bloquear. No modifica cifras, verificación, registros individuales ni traspaso a Movimientos. Se conserva la indicación de dato no consultado (—) al revelar antes de cargar. El control incluye nombre accesible, aria-pressed, aria-controls y foco visible.
+
+Verificados importe oculto inicial, revelado, ocultación y estado accesible mediante la prueba de conexión. Sintaxis y suites existentes correctas. Pendiente revisión visual. Sin despliegue.

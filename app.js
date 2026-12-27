@@ -3,6 +3,7 @@
 const $ = id => document.getElementById(id), storageKey = 'separados.v1', enc = new TextEncoder(), dec = new TextDecoder();
 let data = [], contacts = [], notifications = [], activity = [], storeLogo = '', seller = '', key = null, salt = null, recoveryKey = null, paymentId = null, extensionId = null;
 let digitalPayments = null, digitalController = null;
+let movements = Movements.normalize();
 function b64(value) {
   let binary = '';
   for (let offset = 0; offset < value.length; offset += 16384) {
@@ -13,7 +14,7 @@ function b64(value) {
 const bytes = str => Uint8Array.from(atob(str), c => c.charCodeAt(0));
 async function derive(password, s) { const base = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveKey']); return crypto.subtle.deriveKey({name:'PBKDF2', salt:s, iterations:600000, hash:'SHA-256'}, base, {name:'AES-GCM', length:256}, false, ['encrypt','decrypt']); }
 async function seal(value, k, s, rk=null) { const iv=crypto.getRandomValues(new Uint8Array(12)); const recoveryBytes=rk?new Uint8Array(await crypto.subtle.exportKey('raw',rk)):null;const inner={...value,...(recoveryBytes?{recoverySecret:b64(recoveryBytes)}:{})};const ciphertext=await crypto.subtle.encrypt({name:'AES-GCM',iv},k,enc.encode(JSON.stringify(inner)));const result={version:1,salt:b64(s),iv:b64(iv),ciphertext:b64(new Uint8Array(ciphertext))};if(rk){const recoveryIv=crypto.getRandomValues(new Uint8Array(12));const recoveryCiphertext=await crypto.subtle.encrypt({name:'AES-GCM',iv:recoveryIv},rk,enc.encode(JSON.stringify(value)));result.recovery={iv:b64(recoveryIv),ciphertext:b64(new Uint8Array(recoveryCiphertext))};}return JSON.stringify(result); }
-async function openVault(raw, password) { const v=JSON.parse(raw); if(v.version!==1) throw Error('Formato desconocido'); const s=bytes(v.salt), k=await derive(password,s); const plaintext=await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes(v.iv)},k,bytes(v.ciphertext)); const result=JSON.parse(dec.decode(plaintext)); if(Array.isArray(result)) return {result,contacts:[],notifications:[],activity:[],digitalPayments:DigitalPayments.normalizeState(),k,s,recoveryKey:null}; if(!result||!Array.isArray(result.records)||!Array.isArray(result.contacts)) throw Error('Datos inválidos'); return {result:result.records,contacts:result.contacts,notifications:Array.isArray(result.notifications)?result.notifications:[],activity:Array.isArray(result.activity)?result.activity:[],storeLogo:safeStoreLogo(result.storeLogo),digitalPayments:DigitalPayments.normalizeState(result.digitalPayments),k,s,recoveryKey:result.recoverySecret?await crypto.subtle.importKey('raw',bytes(result.recoverySecret),'AES-GCM',true,['encrypt','decrypt']):null}; }
+async function openVault(raw, password) { const v=JSON.parse(raw); if(v.version!==1) throw Error('Formato desconocido'); const s=bytes(v.salt), k=await derive(password,s); const plaintext=await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes(v.iv)},k,bytes(v.ciphertext)); const result=JSON.parse(dec.decode(plaintext)); if(Array.isArray(result)) return {result,contacts:[],notifications:[],activity:[],digitalPayments:DigitalPayments.normalizeState(),k,s,recoveryKey:null}; if(!result||!Array.isArray(result.records)||!Array.isArray(result.contacts)) throw Error('Datos inválidos'); return {result:result.records,contacts:result.contacts,notifications:Array.isArray(result.notifications)?result.notifications:[],activity:Array.isArray(result.activity)?result.activity:[],storeLogo:safeStoreLogo(result.storeLogo),digitalPayments:DigitalPayments.normalizeState(result.digitalPayments),movements:Movements.normalize(result.movements),k,s,recoveryKey:result.recoverySecret?await crypto.subtle.importKey('raw',bytes(result.recoverySecret),'AES-GCM',true,['encrypt','decrypt']):null}; }
 let saveQueue = Promise.resolve();
 function activityItem(action, detail = '', actor = seller) {
   return {action, detail, seller: actor, date: new Date().toISOString()};
@@ -21,7 +22,7 @@ function activityItem(action, detail = '', actor = seller) {
 
 function save(action, detail) {
   const event = action ? activityItem(action, detail) : null;
-  const snapshot = {records: data, contacts, notifications, storeLogo, digitalPayments};
+  const snapshot = {records: data, contacts, notifications, storeLogo, digitalPayments, movements};
   const credentials = [key, salt, recoveryKey];
   const operation = saveQueue.then(async () => {
     const nextActivity = event ? [...activity, event] : activity;
@@ -538,6 +539,7 @@ $('sidebarCreate').onclick = () => {
 };
 
 function showView(id) {
+  if (id !== 'digitalPaymentsView' && digitalController?.requiresConnection()) id = 'digitalPaymentsView';
   if (mobileNavigation.matches) setSettingsOpen(false);
   $('newBtn').hidden = id !== 'reservationsView';
   if (id === 'contactsView') {
@@ -545,6 +547,8 @@ function showView(id) {
     renderContacts();
   }
   if (id === 'activityView') renderActivity();
+  if (id === 'movementsView') renderMovements();
+  if (id === 'movementSettingsView') renderMovementSettings();
   window.scrollTo(0, 0);
   document.querySelectorAll('.app-view').forEach(view => { view.hidden = view.id !== id; });
   digitalController?.setActive(id === 'digitalPaymentsView');
@@ -820,6 +824,10 @@ $('storeLogoFile').onchange = async event => {
 $('resetStoreLogo').onclick = () => changeStoreLogo();
 
 function locked() {
+  if($('mvClosing').open) $('mvClosing').close();
+  movementClosingDay='';
+  $('mvBaseForm').reset();$('mvBaseMessage').textContent='';
+  $('mvCloseForm').reset();$('mvCloseSummary').replaceChildren();$('mvCloseError').textContent='';$('mvCloseDate').textContent='';
   selectedReservations.clear();
   $('search').value = '';
   $('historySearch').value = '';
@@ -831,11 +839,21 @@ function locked() {
   historyTotalVisible = false;
   renderHistoryTotal([]);
   setSettingsOpen(false);
+  key = null;
   showView('reservationsView');
   $('authForm').reset();
   $('authForm').querySelectorAll('[data-password][aria-pressed="true"]').forEach(button => button.click());
   key = null;
   digitalPayments = DigitalPayments.normalizeState();
+  movements = Movements.normalize();
+  movementOmitted.clear();
+  clearMovementSelection();movementValueCells.clear();movementSelectionContext='';
+  for(const id of ['mvFilterType','mvFilterAccount','mvFilterCategory','mvTableTotals']) $(id).value='';
+  $('mvTableTotals').textContent=''; $('mvClearOmitted').hidden=true;
+  resetMovementForm();
+  for(const id of ['mvList','mvBalances']) $(id).replaceChildren();
+  for(const id of ['mvDifference','mvMessage']) $(id).textContent='';
+  $('mvCounted').value=''; $('mvSearch').value=''; $('mvDay').value='';
   digitalController?.reset();
   salt = null;
   recoveryKey = null;
@@ -881,8 +899,10 @@ $('signupRecoveryDialog').addEventListener('close', () => {
 });
 
 function useVault(vault) {
+  movementOmitted.clear();
   digitalController?.reset();
   digitalPayments = DigitalPayments.normalizeState(vault.digitalPayments);
+  movements = Movements.normalize(vault.movements);
   selectedReservations.clear();
   data = vault.result;
   contacts = vault.contacts;
@@ -904,7 +924,7 @@ async function restoreBackup(vault, actor) {
     activity: [...vault.activity, activityItem('Copia de seguridad importada', '', actor)],
   };
   const raw = await seal({
-    records: restored.result, contacts: restored.contacts, notifications: restored.notifications, activity: restored.activity, storeLogo: restored.storeLogo, digitalPayments: DigitalPayments.normalizeState(restored.digitalPayments),
+    records: restored.result, contacts: restored.contacts, notifications: restored.notifications, activity: restored.activity, storeLogo: restored.storeLogo, digitalPayments: DigitalPayments.normalizeState(restored.digitalPayments), movements: Movements.normalize(restored.movements),
   }, restored.k, restored.s, restored.recoveryKey);
   localStorage.setItem(storageKey, raw);
   useVault(restored);
@@ -958,6 +978,7 @@ $('authForm').onsubmit = async event => {
     render();
     renderContacts();
     if (signupCode) showSignupRecovery(email, signupCode);
+    else if (digitalController?.requiresConnection()) showView('digitalPaymentsView');
   } catch (err) {
     error.textContent = err.name === 'OperationError' ? 'Contraseña incorrecta o copia dañada.' : err.message;
   } finally {
@@ -2023,7 +2044,7 @@ function markRecoverError(id,errorId,message){$(id).setAttribute('aria-invalid',
 for(const id of ['recoverCode','recoverPasswordConfirm'])$(id).addEventListener('input',()=>{$(id).removeAttribute('aria-invalid');$(id==='recoverCode'?'recoverCodeError':'recoverPasswordError').textContent='';});
 $('recoverOpen').onclick=()=>{$('recoverForm').reset();$('recoverSeller').value=$('sellerName').value;clearRecoverErrors();$('recoverDialog').showModal();};
 $('recoverDialog').addEventListener('close',()=>{$('recoverForm').reset();clearRecoverErrors();$('recoverDialog').querySelectorAll('[data-password]').forEach(button=>{const input=$(button.dataset.password);input.type='password';button.setAttribute('aria-pressed','false');button.setAttribute('aria-label','Mostrar '+button.dataset.passwordLabel);});});
-$('recoverForm').onsubmit=async e=>{e.preventDefault();clearRecoverErrors();try{const name=normalizeInitialCapital($('recoverSeller').value);if(!name){$('recoverSeller').focus();throw Error('Escribe el nombre del vendedor o vendedora.');}const pass=$('recoverPassword').value;if(pass!==$('recoverPasswordConfirm').value){markRecoverError('recoverPasswordConfirm','recoverPasswordError','Las contraseñas no coinciden.');return;}const code=normalizeRecoveryCode($('recoverCode').value);if(!/^[0-9A-F]{64}$/.test(code)){markRecoverError('recoverCode','recoverCodeError','El código de recuperación debe tener 64 caracteres: números del 0 al 9 y letras de la A a la F.');return;}const file=$('recoverFile').files[0]||$('loginBackup').files[0];if(file&&file.size>5000000)throw Error('La copia supera 5 MB.');const raw=file?await file.text():localStorage.getItem(storageKey);if(!raw)throw Error('No hay datos en este navegador. Selecciona una copia.');const vault=JSON.parse(raw);if(!vault.recovery)throw Error('Esta copia no tiene recuperación activada. Necesitas su contraseña original.');const rk=await crypto.subtle.importKey('raw',new Uint8Array(code.match(/../g).map(x=>parseInt(x,16))),'AES-GCM',true,['encrypt','decrypt']);const plaintext=await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes(vault.recovery.iv)},rk,bytes(vault.recovery.ciphertext));const result=JSON.parse(dec.decode(plaintext));if(!result||!Array.isArray(result.records)||!Array.isArray(result.contacts))throw Error('La copia no contiene datos válidos.');if(file&&localStorage.getItem(storageKey)&&!confirm('La copia recuperada reemplazará los datos de este navegador. ¿Continuar?'))return;const nextSalt=crypto.getRandomValues(new Uint8Array(16)),nextKey=await derive(pass,nextSalt);await saveQueue;const recoveredActivity=[...(Array.isArray(result.activity)?result.activity:[]),activityItem('Acceso recuperado','',name)];const recoveredContacts=contactsWithReservations(result.contacts,result.records);const newVault=await seal({...result,contacts:recoveredContacts,activity:recoveredActivity},nextKey,nextSalt,rk);localStorage.setItem(storageKey,newVault);digitalController?.reset();digitalPayments=DigitalPayments.normalizeState(result.digitalPayments);data=result.records;contacts=recoveredContacts;selectedContacts.clear();notifications=Array.isArray(result.notifications)?result.notifications:[];activity=recoveredActivity;storeLogo=safeStoreLogo(result.storeLogo);applyStoreLogo();seller=name;salt=nextSalt;key=nextKey;recoveryKey=rk;$('loginBackup').value='';$('authForm').reset();$('recoverDialog').close();$('auth').hidden=true;$('app').hidden=false;$('lock').hidden=false;render();renderContacts();$('recoveryStatus').textContent='Acceso recuperado. Guarda una copia actualizada al salir.';}catch(err){$('recoverError').textContent=err.name==='OperationError'?'Código incorrecto o copia dañada.':err.message;}};
+$('recoverForm').onsubmit=async e=>{e.preventDefault();clearRecoverErrors();try{const name=normalizeInitialCapital($('recoverSeller').value);if(!name){$('recoverSeller').focus();throw Error('Escribe el nombre del vendedor o vendedora.');}const pass=$('recoverPassword').value;if(pass!==$('recoverPasswordConfirm').value){markRecoverError('recoverPasswordConfirm','recoverPasswordError','Las contraseñas no coinciden.');return;}const code=normalizeRecoveryCode($('recoverCode').value);if(!/^[0-9A-F]{64}$/.test(code)){markRecoverError('recoverCode','recoverCodeError','El código de recuperación debe tener 64 caracteres: números del 0 al 9 y letras de la A a la F.');return;}const file=$('recoverFile').files[0]||$('loginBackup').files[0];if(file&&file.size>5000000)throw Error('La copia supera 5 MB.');const raw=file?await file.text():localStorage.getItem(storageKey);if(!raw)throw Error('No hay datos en este navegador. Selecciona una copia.');const vault=JSON.parse(raw);if(!vault.recovery)throw Error('Esta copia no tiene recuperación activada. Necesitas su contraseña original.');const rk=await crypto.subtle.importKey('raw',new Uint8Array(code.match(/../g).map(x=>parseInt(x,16))),'AES-GCM',true,['encrypt','decrypt']);const plaintext=await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes(vault.recovery.iv)},rk,bytes(vault.recovery.ciphertext));const result=JSON.parse(dec.decode(plaintext));if(!result||!Array.isArray(result.records)||!Array.isArray(result.contacts))throw Error('La copia no contiene datos válidos.');if(file&&localStorage.getItem(storageKey)&&!confirm('La copia recuperada reemplazará los datos de este navegador. ¿Continuar?'))return;const nextSalt=crypto.getRandomValues(new Uint8Array(16)),nextKey=await derive(pass,nextSalt);await saveQueue;const recoveredActivity=[...(Array.isArray(result.activity)?result.activity:[]),activityItem('Acceso recuperado','',name)];const recoveredContacts=contactsWithReservations(result.contacts,result.records);const newVault=await seal({...result,contacts:recoveredContacts,activity:recoveredActivity},nextKey,nextSalt,rk);localStorage.setItem(storageKey,newVault);digitalController?.reset();digitalPayments=DigitalPayments.normalizeState(result.digitalPayments);movements=Movements.normalize(result.movements);data=result.records;contacts=recoveredContacts;selectedContacts.clear();notifications=Array.isArray(result.notifications)?result.notifications:[];activity=recoveredActivity;storeLogo=safeStoreLogo(result.storeLogo);applyStoreLogo();seller=name;salt=nextSalt;key=nextKey;recoveryKey=rk;$('loginBackup').value='';$('authForm').reset();$('recoverDialog').close();$('auth').hidden=true;$('app').hidden=false;$('lock').hidden=false;render();renderContacts();$('recoveryStatus').textContent='Acceso recuperado. Guarda una copia actualizada al salir.';if(digitalController?.requiresConnection())showView('digitalPaymentsView');}catch(err){$('recoverError').textContent=err.name==='OperationError'?'Código incorrecto o copia dañada.':err.message;}};
 
 
 // BEGIN DigitalPayments (isolated module)
@@ -2248,12 +2269,13 @@ const DigitalPayments = (() => {
     return known;
     function messageToRow(message) {return request.parseMessage(message);}
   }
-  function createController({getState, persist, unlocked, money, formatInteger, formatTimestamp, formatCivilDate}) {
+  function createController({getState, persist, unlocked, money, formatInteger, formatTimestamp, formatCivilDate, syncMovements = async () => {}}) {
     const $ = id => document.getElementById(id);
     const el = id => $('dp' + id);
+    let detectedVisible = false;
     let token = '', expiresAt = 0, requestEpoch = 0, active = false, timer = null, expiryTimer = null;
     let abort = null, cache = new Map(), contextDay = '', lastUpdated = null, loaded = false;
-    let connecting = false, refreshing = false, saving = false, client = null, notice = '', scriptRequested = false;
+    let connecting = false, refreshing = false, saving = false, client = null, notice = '', scriptRequested = false, pendingConnection = false;
     const dateInput = el('Date'), searchInput = el('Search');
     function connected() {return !!token && Date.now() < expiresAt;}
     function stopTimer() {if (timer) clearInterval(timer); timer = null;}
@@ -2266,11 +2288,11 @@ const DigitalPayments = (() => {
         }, 30000);
       }
     }
-    function cancelRequests() {requestEpoch++; abort?.abort(); abort = null; refreshing = false; connecting = false; client = null;}
+    function cancelRequests() {pendingConnection=false;requestEpoch++; abort?.abort(); abort = null; refreshing = false; connecting = false; client = null;}
     function disconnect(revoke = false, reason = '', preserve = false) {
       const accessToken = token;
       cancelRequests(); stopTimer(); clearTimeout(expiryTimer); expiryTimer = null;
-      token = ''; expiresAt = 0;
+      token = ''; expiresAt = 0; detectedVisible = false;
       if (!preserve) {cache = new Map(); loaded = false; lastUpdated = null;}
       notice = reason;
       if (revoke && accessToken && globalThis.google?.accounts?.oauth2?.revoke) {
@@ -2293,12 +2315,23 @@ const DigitalPayments = (() => {
       el('Settings').open = !config.clientId || !config.account;
     }
     function setActive(show) {
+      const wasActive = active;
       active = show && unlocked();
       if (active) {
         if (!contextDay) { contextDay = civilDate(); dateInput.value = contextDay; }
         prepareSettings(); loadGIS(); render(); updateTimer();
         if (connected() && !loaded) refresh();
-      } else {cancelRequests(); stopTimer(); render();}
+        else if (!wasActive && !connected()) requestConnection();
+      } else {detectedVisible=false;cancelRequests(); stopTimer(); render();}
+    }
+    function configured() {const config=getState().config;return clientPattern.test(config.clientId)&&emailPattern.test(config.account);}
+    function requiresConnection() {return unlocked() && configured() && !connected();}
+    function requestConnection() {
+      if(!active||!unlocked()||connected()||connecting)return;
+      if(!configured()){el('Settings').open=true;return;}
+      pendingConnection=true;
+      if(globalThis.google?.accounts?.oauth2){pendingConnection=false;connect();}
+      else {notice='Cargando Google para conectar Gmail...';loadGIS();render();}
     }
     function loadGIS() {
       if (globalThis.google?.accounts?.oauth2 || scriptRequested) return;
@@ -2306,7 +2339,7 @@ const DigitalPayments = (() => {
       const script = document.createElement('script');
       script.src = 'https://accounts.google.com/gsi/client';
       script.async = true;
-      script.onload = () => render();
+      script.onload = () => {render();if(pendingConnection&&active&&unlocked()){pendingConnection=false;connect();}};
       script.onerror = () => {scriptRequested = false; script.remove(); notice = 'No se pudo cargar Google Identity Services. Revisa la conexión e inténtalo de nuevo.'; render();};
       document.head.append(script);
     }
@@ -2357,8 +2390,15 @@ const DigitalPayments = (() => {
           },
           error_callback: () => {if (epoch === requestEpoch) disconnect(false, 'No se completó la ventana de autorización de Google.');},
         });
-        client.requestAccessToken({prompt:'select_account'});
+        client.requestAccessToken({prompt:''});
       } catch {disconnect(false,'No se pudo iniciar la autorización de Google.');}
+    }
+    async function transferMovements() {
+      if(!active||!unlocked()||!loaded)return;
+      const state=getState();
+      const rows=deduplicate([...cache.values()].filter(Boolean)).filter(row=>row.kind==='received'&&decisionFor(row,state)!=='excluded').map(row=>({id:row.id,amount:row.amount,payer:row.payer,reference:row.reference||row.transactionId,verified:decisionFor(row,state)==='verified'}));
+      const excluded=deduplicate([...cache.values()].filter(Boolean)).filter(row=>decisionFor(row,state)==='excluded').map(row=>({id:row.id,reference:row.reference||row.transactionId}));
+      await syncMovements({day:contextDay,rows,excluded,account:state.config.account,updated:lastUpdated});
     }
     async function refresh() {
       if (!active || !unlocked() || refreshing) return;
@@ -2376,6 +2416,7 @@ const DigitalPayments = (() => {
         await listMessages(day, request, draft, controller.signal);
         if (epoch !== requestEpoch || !active || !unlocked()) return;
         cache = draft; loaded = true; lastUpdated = new Date().toISOString(); notice = '';
+        try {await transferMovements();}catch {notice='No se pudieron guardar los digitales en Movimientos. Pulsa Actualizar para reintentar.';}
       } catch (error) {
         if (epoch !== requestEpoch || error.name === 'AbortError') return;
         if (error.status === 401) {disconnect(false,error.message,true);return;}
@@ -2398,7 +2439,7 @@ const DigitalPayments = (() => {
       saving = true; render();
       try {
         await persist({...before,config});
-        if (changed) disconnect(false,'Configuración guardada. Conecta Gmail.');
+        if (changed) {disconnect(false,'Configuraci\u00f3n guardada. Conecta Gmail.');requestConnection();}
         else {notice='Configuración guardada.'; updateTimer();}
         el('Settings').open = false;
       } catch {notice='No se pudo guardar la configuración cifrada.';}
@@ -2413,14 +2454,14 @@ const DigitalPayments = (() => {
       finally {saving=false;updateTimer();render();}
     }
     async function decide(row, choice) {
-      if (!active || !unlocked() || saving || choice === 'verified' && row.kind !== 'received') return;
+      if (!active || !unlocked() || refreshing || saving || choice === 'verified' && row.kind !== 'received') return;
       if (choice === 'verified' && !confirm('¿Comprobaste este ingreso directamente en Nequi? Esta decisión no crea un abono ni modifica saldo.')) return;
       const before = getState(), ids = new Set([row.id,...(row.aliases||[])]);
       const decisions = before.decisions.filter(d => !(d.account === before.config.account &&
         (ids.has(d.id) || row.referenceKey && d.referenceKey === row.referenceKey)));
       if (choice !== 'pending') decisions.push({account:before.config.account,id:row.id,referenceKey:row.referenceKey,state:choice});
       saving = true; render();
-      try {await persist({...before,decisions});notice='Decisión guardada en la copia cifrada.';}
+      try {await persist({...before,decisions});notice='';try{await transferMovements();}catch{notice='Decisi\u00f3n guardada; falta actualizar Movimientos. Pulsa Actualizar.';}}
       catch {notice='No se pudo guardar la decisión.';}
       finally {saving=false;render();}
     }
@@ -2428,7 +2469,7 @@ const DigitalPayments = (() => {
       const e = document.createElement(tag); if (text !== undefined) e.textContent = text;if(cls)e.className=cls;return e;
     }
     function itemButton(label, row, choice, primary = false) {
-      const button = node('button',label,primary?'':'secondary');button.type='button';button.disabled=saving;
+      const button = node('button',label,primary?'':'secondary');button.type='button';button.disabled=saving||refreshing;
       button.onclick=()=>decide(row,choice);return button;
     }
     function render() {
@@ -2441,7 +2482,10 @@ const DigitalPayments = (() => {
       el('Message').textContent=notice || (!config.senders.length ? 'Confirma los remitentes reales de Nequi en la configuración. Hasta entonces los mensajes son pendientes, sin sumarlos.' : '');
       const rows=deduplicate([...cache.values()].filter(Boolean)), summary=summarise(rows,state);
       // A blank/no-query screen is not evidence of a zero balance.
-      el('Detected').textContent=loaded?money(summary.detected):'—';el('Verified').textContent=loaded?money(summary.verified):'—';
+      el('Detected').textContent=detectedVisible?(loaded?money(summary.detected):'\u2014'):'****';
+      el('ToggleDetected').setAttribute('aria-pressed',String(detectedVisible));
+      const visibilityLabel=(detectedVisible?'Ocultar':'Mostrar')+' total detectado por correo';el('ToggleDetected').setAttribute('aria-label',visibilityLabel);el('ToggleDetected').title=visibilityLabel;
+      el('Verified').textContent=loaded?money(summary.verified):'—';
       el('Count').textContent=loaded?formatInteger(summary.count):'—';el('Pending').textContent=loaded?formatInteger(summary.pending):'—';
       el('Excluded').textContent=loaded?formatInteger(summary.excluded)+' excluidos · '+formatInteger(summary.ambiguous)+' ambiguos':'';
       const query=normalize(searchInput.value).trim();
@@ -2477,15 +2521,16 @@ const DigitalPayments = (() => {
         li.append(actions);list.append(li);
       }
     }
+    el('ToggleDetected').onclick=()=>{detectedVisible=!detectedVisible;render();};
     el('Connect').onclick=connect;
     el('Disconnect').onclick=()=>disconnect(true,'Gmail desconectado. Las decisiones cifradas se conservaron.');
     el('Refresh').onclick=refresh;
     el('Form').onsubmit=saveSettings;
     el('Automatic').onchange=setAutomatic;
-    dateInput.onchange=()=>{cancelRequests();cache=new Map();lastUpdated=null;loaded=false;contextDay=dateInput.value;notice='';render();updateTimer();if(connected())refresh();};
+    dateInput.onchange=()=>{detectedVisible=false;cancelRequests();cache=new Map();lastUpdated=null;loaded=false;contextDay=dateInput.value;notice='';render();updateTimer();if(connected())refresh();};
     searchInput.oninput=render;
     document.addEventListener('visibilitychange',updateTimer);
-    return {setActive, reset, render};
+    return {setActive, reset, render, requiresConnection};
   }
   return {SCOPE, normalizeState, civilDate, dayBounds, gmailQuery, parseCOP, extractAmount, parseTransactionDate, parseMessage, deduplicate, decisionFor, summarise, listMessages, createController};
 })();
@@ -2497,6 +2542,8 @@ async function persistDigitalPayments(nextState) {
   digitalPayments = next;
   try { await save(); } catch (error) { if (digitalPayments === next) digitalPayments = previous; throw error; }
 }
-digitalController = DigitalPayments.createController({getState: () => digitalPayments, persist: persistDigitalPayments, unlocked: () => !!key, money, formatInteger, formatTimestamp, formatCivilDate});
+digitalController = DigitalPayments.createController({getState: () => digitalPayments, persist: persistDigitalPayments, unlocked: () => !!key, money, formatInteger, formatTimestamp, formatCivilDate, syncMovements: async ({day,rows,excluded,account,updated}) => {
+  await saveMovementDigital(day,rows.reduce((n,row)=>n+row.amount,0),account,updated,rows,excluded);
+}});
+initializeMovements();
 locked();
-
