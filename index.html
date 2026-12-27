@@ -27,7 +27,20 @@
 </aside></div>
 <section id="digitalPaymentsView" class="app-view card" aria-labelledby="digitalPaymentsTitle" hidden>
   <div class="dp-header"><h2 id="digitalPaymentsTitle">Pagos digitales</h2><span id="dpConnection" class="dp-connection" role="status">Gmail desconectado</span></div>
+  <details id="dpSettings" class="dp-settings">
+    <summary aria-label="Configuración de Gmail" title="Configuración de Gmail"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m9 3-.6 2.4-2.1 1.2L4 6l-2 3.5 1.7 1.8v2.4L2 15.5 4 19l2.3-.6 2.1 1.2L9 22h4l.6-2.4 2.1-1.2 2.3.6 2-3.5-1.7-1.8v-2.4L20 9.5 18 6l-2.3.6-2.1-1.2L13 3z"/><circle cx="11" cy="12.5" r="3"/></svg></summary>
+    <div class="dp-settings-content">
+    <h3>Configuración Gmail (solo lectura)</h3>
   <p class="field-help">Consulta ingresos informados por Nequi. Verificar en Nequi es una decisión manual; no registra abonos ni modifica saldos.</p>
+    <form id="dpForm">
+      <label for="dpAccount">Cuenta Gmail autorizada</label><input type="email" id="dpAccount" autocomplete="off" required placeholder="correo de la tienda" maxlength="160">
+      <label for="dpClientId">ID de cliente OAuth web (público)</label><input id="dpClientId" required autocomplete="off" spellcheck="false" maxlength="250" placeholder="...apps.googleusercontent.com">
+      <label for="dpSenders">Remitentes exactos confirmados</label><input id="dpSenders" autocomplete="off" spellcheck="false" placeholder="correo@dominio, ..." maxlength="600">
+      <p class="field-help">No ingreses contraseñas ni secretos. Solo se solicita gmail.readonly. La plantilla Bre-B validada requiere el remitente oficial de Nequi; otros formatos quedan pendientes de revisión.</p>
+      <button type="submit" id="dpSaveSettings">Guardar configuración</button>
+    </form>
+    </div>
+  </details>
   <div class="dp-toolbar">
     <div class="dp-buttons">
       <button type="button" id="dpConnect">Conectar Gmail</button>
@@ -36,20 +49,10 @@
     </div>
     <span id="dpUpdated" class="dp-meta">Sin actualización</span>
   </div>
-  <details id="dpSettings" class="dp-settings">
-    <summary>Configuración Gmail (solo lectura)</summary>
-    <form id="dpForm">
-      <label for="dpAccount">Cuenta Gmail autorizada</label><input type="email" id="dpAccount" autocomplete="off" required placeholder="correo de la tienda" maxlength="160">
-      <label for="dpClientId">ID de cliente OAuth web (público)</label><input id="dpClientId" required autocomplete="off" spellcheck="false" maxlength="250" placeholder="...apps.googleusercontent.com">
-      <label for="dpSenders">Remitentes exactos confirmados</label><input id="dpSenders" autocomplete="off" spellcheck="false" placeholder="correo@dominio, ..." maxlength="600">
-      <p class="field-help">No ingreses contraseñas ni secretos. Solo se solicita gmail.readonly. La plantilla Bre-B validada requiere el remitente oficial de Nequi; otros formatos quedan pendientes de revisión.</p>
-      <button type="submit" id="dpSaveSettings">Guardar configuración</button>
-    </form>
-  </details>
   <div class="dp-filters">
     <label>Fecha (Colombia)<input type="date" id="dpDate" required></label>
     <label>Buscar movimiento<input type="search" id="dpSearch" placeholder="Nombre, valor o referencia" aria-controls="dpList"></label>
-    <label class="dp-auto"><input type="checkbox" id="dpAutomatic" checked> Actualizar cada 60 segundos mientras esté abierto</label>
+    <label class="dp-auto"><input type="checkbox" id="dpAutomatic" checked> Actualizar cada 30 segundos al consultar hoy</label>
   </div>
   <div class="dp-summary" aria-label="Resumen de pagos del día">
     <div><span>Detectado por correo</span><strong id="dpDetected">—</strong></div>

@@ -2259,8 +2259,11 @@ const DigitalPayments = (() => {
     function stopTimer() {if (timer) clearInterval(timer); timer = null;}
     function updateTimer() {
       stopTimer();
-      if (active && unlocked() && connected() && getState().config.automatic && !document.hidden) {
-        timer = setInterval(() => refresh(), 60000);
+      if (active && unlocked() && connected() && getState().config.automatic && !document.hidden && dateInput.value === civilDate()) {
+        timer = setInterval(() => {
+          if (dateInput.value !== civilDate()) {stopTimer(); return;}
+          refresh();
+        }, 30000);
       }
     }
     function cancelRequests() {requestEpoch++; abort?.abort(); abort = null; refreshing = false; connecting = false; client = null;}
@@ -2287,7 +2290,7 @@ const DigitalPayments = (() => {
       el('Account').value = config.account;
       el('Senders').value = config.senders.join(', ');
       el('Automatic').checked = config.automatic;
-      if (!config.clientId || !config.account) el('Settings').open = true;
+      el('Settings').open = !config.clientId || !config.account;
     }
     function setActive(show) {
       active = show && unlocked();
@@ -2479,7 +2482,7 @@ const DigitalPayments = (() => {
     el('Refresh').onclick=refresh;
     el('Form').onsubmit=saveSettings;
     el('Automatic').onchange=setAutomatic;
-    dateInput.onchange=()=>{cancelRequests();cache=new Map();lastUpdated=null;loaded=false;contextDay=dateInput.value;notice='';render();if(connected())refresh();};
+    dateInput.onchange=()=>{cancelRequests();cache=new Map();lastUpdated=null;loaded=false;contextDay=dateInput.value;notice='';render();updateTimer();if(connected())refresh();};
     searchInput.oninput=render;
     document.addEventListener('visibilitychange',updateTimer);
     return {setActive, reset, render};

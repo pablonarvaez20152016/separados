@@ -803,14 +803,21 @@ textarea.reminder-message:focus { outline: 2px solid var(--brand); outline-offse
 #noPhone { width: auto; margin: 0; accent-color: var(--brand-strong); }
 
 /* Pagos digitales: alcance local del módulo, tokens del estándar UI. */
-#digitalPaymentsView { min-width: 0; padding: var(--space-4); }
+#digitalPaymentsView { position:relative; min-width: 0; padding: var(--space-4); }
 .dp-header, .dp-toolbar { display:flex; align-items:center; justify-content:space-between; gap:var(--space-2); flex-wrap:wrap; }
 .dp-header h2 { font-size:1.35rem; margin:0; }
+.dp-header { min-height:var(--control-mobile); padding-right:calc(var(--control-mobile) + var(--space-2)); flex-wrap:nowrap; }
+.dp-header .dp-connection { text-align:right; }
 .dp-connection { font-size:var(--font-list); color:var(--brand-strong); font-weight:650; overflow-wrap:anywhere; }
 .dp-buttons, .dp-row-actions { display:flex; flex-wrap:wrap; gap:var(--space-2); align-items:center; }
 #digitalPaymentsView button, .dp-link { font-size:var(--font-button); min-height:40px; padding:8px 12px; border-radius:var(--radius-control); }
-.dp-settings { margin:var(--space-3) 0; border:1px solid var(--border); border-radius:var(--radius-menu); padding:var(--space-3); }
-.dp-settings summary { cursor:pointer; font-size:var(--font-list); font-weight:650; color:var(--brand-strong); }
+.dp-settings { margin:0; }
+.dp-settings > summary { position:absolute; top:var(--space-4); right:var(--space-4); }
+.dp-settings summary { display:flex; align-items:center; justify-content:center; margin-left:auto; width:var(--control-mobile); min-height:var(--control-mobile); cursor:pointer; border-radius:var(--radius-control); background:var(--surface-muted); color:var(--brand-strong); list-style:none; }
+.dp-settings summary::-webkit-details-marker { display:none; }
+.dp-settings[open] summary { background:var(--brand-soft); }
+.dp-settings-content { margin-top:var(--space-2); border:1px solid var(--border); border-radius:var(--radius-menu); padding:var(--space-3); }
+.dp-settings-content h3 { margin:0; font-size:var(--font-list); }
 .dp-settings form { margin-top:var(--space-2); max-width:680px; }
 .dp-settings input { min-width:0; }
 .dp-filters { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,2fr); gap:var(--space-2); margin:var(--space-2) 0; }
@@ -842,6 +849,7 @@ textarea.reminder-message:focus { outline: 2px solid var(--brand); outline-offse
 #digitalPaymentsView :is(button,a,summary,input):focus-visible { outline:2px solid var(--brand); outline-offset:2px; }
 @media (max-width:768px) {
   #digitalPaymentsView { padding:var(--space-3); }
+  .dp-settings > summary { top:var(--space-3); right:var(--space-3); }
   .dp-header h2 { font-size:var(--font-title-mobile); }
   .dp-summary { grid-template-columns:repeat(2,minmax(0,1fr)); }
   .dp-summary strong { font-size:1.05rem; }
