@@ -1,4 +1,22 @@
-# Pagos digitales: Gmail y Nequi
+# Pagos digitales: Gmail, Nequi y Bold
+
+## Pantalla de inicio y conexión
+
+La aplicación abre siempre en Lista Separados, también después de recuperar acceso. Si existe configuración Gmail, intenta obtener la autorización sin cambiar la pantalla inicial. Si Google bloquea o cancela la ventana, el listado permanece disponible; la conexión se puede completar al abrir Pagos digitales. Al entrar a ese módulo se reutiliza un token vigente o se vuelve a solicitar conexión. No se fuerza la navegación a Gmail para usar los demás módulos. La consulta y la actualización periódica siguen limitadas al módulo de pagos visible. Esto sustituye el bloqueo de navegación descrito en la sección anterior de conexión requerida.
+
+## Configurar Bold en la misma cuenta Gmail
+
+La cuenta Gmail autorizada y el Client ID no cambian. En **Remitentes exactos confirmados** conservar `notificaciones@nequi.com.co` y añadir `no-responder@bold.co`. Si el mensaje recibido muestra como remitente una cuenta que lo reenvía, añadir también esa dirección exacta; no basta con encontrar «De: Bold» dentro del cuerpo. No se incluyen direcciones personales de la tienda en el código ni se añaden remitentes sin confirmación.
+
+Se reconoce el comprobante «Compra por $... en ...» con encabezado «Transacción aprobada», Total positivo en COP entero, fecha `YYYY/MM/DD HH:mm:ss`, comercio coincidente e ID de transacción Bold. El total debe coincidir con asunto y encabezado; si aparecen subtotal y propina, se comprueba su relación con el total. Propina cero es válida y no se usa el extractor genérico de importes para sumar importes repetidos. El destinatario y quien reenvía no se convierten en pagadores. No se deduce banco ni importe neto después de comisiones.
+
+Se admiten originales y un bloque de reenvío en texto o HTML. Para reenvíos con remitente cambiado se exigen tanto la dirección de Bold como la del remitente real en la lista confirmada, además del remitente y asunto originales coherentes en el bloque reenviado. Reenvíos múltiples, datos contradictorios o remitentes no autorizados quedan ambiguos y no se suman. Adjuntos `message/rfc822` no se leen. Un reenvío autorizado sigue siendo información detectada por correo, no prueba bancaria de acreditación.
+
+La consulta incluye Nequi, Bold y remitentes confirmados, con un margen de **30 días posteriores al día consultado** para localizar avisos tardíos. El intervalo exacto se aplica a la fecha de operación en Colombia, no a la fecha de recepción. Un correo recibido el 27 sobre una operación del 24 aparece al consultar el 24. Reenvíos con más de 30 días de retraso pueden quedar fuera. Este margen sustituye al de un día descrito en el flujo original.
+
+Se evita duplicar originales y reenvíos mediante `bold:<ID de transacción>`, separado del espacio de referencias Nequi. El paso automático a Movimientos conserva proveedor y clave de operación para no mezclar plataformas. No se guardan cuerpos, imágenes, tarjetas ni tokens. La verificación se presenta como manual y su acción indica Bold o Nequi según el comprobante; el resumen combina ambas plataformas. Movimientos conserva su medio Digital agregado, sin crear una cuenta bancaria Bold ni simular liquidaciones.
+
+Pruebas: `tests/digital-payments-bold.cjs` con datos ficticios del formato compartido, originales, reenvíos autorizados y no autorizados, HTML, fechas, total/propina, conflictos, deduplicación, recepción tardía y persistencia de proveedor; también conexión simulada con transferencia automática y verificación manual en Bold en `tests/digital-payments-connect.cjs`. No se encontraron los mensajes de prueba en el Gmail conectado a esta conversación: queda pendiente validar los MIME reales y OAuth en la cuenta de la aplicación. Sin publicación ni despliegue.
 
 Consulta directamente Gmail mediante Google Identity Services (GIS) y el permiso exclusivo https://www.googleapis.com/auth/gmail.readonly. No requiere contraseña ni secreto de cliente ni servidor adicional. No instala dependencias.
 

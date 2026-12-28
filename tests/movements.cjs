@@ -1,6 +1,10 @@
 ﻿'use strict';
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const html=fs.readFileSync('index.html','utf8');
+const menu=html.slice(html.indexOf('<nav id="mainMenu"'),html.indexOf('<div id="settingsItems"'));
+assert.ok(menu.indexOf('data-view="reservationsView"')<menu.indexOf('id="sidebarCreate"'));
+assert.ok(menu.indexOf('id="sidebarCreate"')<menu.indexOf('data-view="historyView"'));
+assert.ok(menu.indexOf('data-view="historyView"')<menu.indexOf('data-view="movementsView"'));
 const nodes=new Map();
 for(const match of html.matchAll(/\bid="([^"]+)"/g)) {assert.ok(!nodes.has(match[1]),'ID duplicado: '+match[1]);nodes.set(match[1],element());}
 function element(){return {value:'',hidden:false,disabled:false,textContent:'',children:[],append(...n){this.children.push(...n)},replaceChildren(){this.children=[]},focus(){},reset(){},setAttribute(){},removeAttribute(){},listeners:{},addEventListener(name,fn){this.listeners={...this.listeners,[name]:fn}},showModal(){this.open=true},close(){this.open=false;this.listeners.close?.()}};}
@@ -80,18 +84,31 @@ assert.equal(M.dailyBase(disabledAfterClose,'2026-12-26'),0);assert.equal(M.tota
 const legacyNoBase=M.normalize({closings:[{date:'2026-12-27',counted:100000,digitalTotal:0}]});
 assert.equal(legacyNoBase.closings[0].baseAmount,0);assert.equal(M.dailyBase(legacyNoBase,'2026-12-27'),0);
 assert.equal(M.dailyBase(M.normalize(JSON.parse(JSON.stringify(disabledClosedBase))),'2026-12-27'),0);
+const closingExample=M.normalize({entries:[{id:'dailySales',date:'2026-12-27',type:'sale',account:'cash',amount:1145000},{id:'coffee',date:'2026-12-27',type:'expense',account:'cash',amount:10000},{id:'outgoing',date:'2026-12-27',type:'adjustDown',account:'cash',amount:22000}],digital:[{date:'2026-12-27',amount:360000}]});
+const closingExamplePreview=M.previewClosing(closingExample,'2026-12-27',537000);
+assert.equal(closingExamplePreview.day.expenses,32000);assert.equal(closingExamplePreview.balance.cash,576000);
+closingExample.digitalTotals=[{date:'2026-12-27',amount:537000}];
+assert.equal(M.closingDigital(closingExample,'2026-12-27').pending,177000);assert.equal(M.totals(closingExample,'2026-12-27').cash,576000);
+assert.equal(M.previewClosing(closingExample,'2026-12-27',600000).balance.cash,513000);
+assert.equal(M.normalize(JSON.parse(JSON.stringify(closingExample))).digitalTotals[0].amount,537000);
 async function run(){
   context.renderMovementSettings();assert.equal(context.$('mvBaseEnabled').checked,false);assert.equal(context.$('mvBaseAmountField').hidden,true);
   vm.runInContext("movements.baseRules=[{date:'2026-01-01',enabled:true,amount:200000}]",context);
 
   vm.runInContext('initializeMovements()',context);
   const appSource=fs.readFileSync('app.js','utf8');
+  vm.runInContext(appSource.slice(appSource.indexOf('function updateSessionSeller()'),appSource.indexOf('function activityItem(')),context);
+  context.seller='VENDEDOR DE PRUEBA';context.updateSessionSeller();assert.equal(context.$('sessionSeller').textContent,'VENDEDOR DE PRUEBA');assert.equal(context.$('sessionActions').hidden,false);
+  context.key=null;context.updateSessionSeller();assert.equal(context.$('sessionSeller').textContent,'');assert.equal(context.$('sessionActions').hidden,true);context.key={};context.updateSessionSeller();
   const views=[...html.matchAll(/<[^>]+\bclass="[^"]*\bapp-view\b[^"]*"[^>]*>/g)].map(m=>nodes.get(m[0].match(/\bid="([^"]+)"/)[1]));
   for(const [id,n] of nodes) n.id=id;
   context.document.querySelectorAll=()=>views;
   context.mobileNavigation={matches:false};context.window={scrollTo(){}};
-  context.digitalController={setActive(){},requiresConnection:()=>false};context.viewButtons=[{dataset:{view:'movementsView'},setAttribute(){},removeAttribute(){}}];
+  let loginConnectionRequests=0;
+  context.digitalController={setActive(){},requiresConnection:()=>false,connectAfterLogin(){loginConnectionRequests++}};context.viewButtons=[{dataset:{view:'movementsView'},setAttribute(){},removeAttribute(){}}];
   vm.runInContext(appSource.slice(appSource.indexOf('function showView(id)'),appSource.indexOf("$('sidebarImport').onclick")),context);
+  vm.runInContext(appSource.slice(appSource.indexOf('function startApplicationView()'),appSource.indexOf('function showView(id)')),context);
+  context.startApplicationView();assert.equal(context.$('reservationsView').hidden,false);assert.equal(context.$('digitalPaymentsView').hidden,true);assert.equal(loginConnectionRequests,1);
   context.viewButtons[0].onclick();
   assert.equal(context.$('movementsView').hidden,false);
   assert.equal(context.$('mvDate').hidden,true);assert.equal(context.$('mvDateDisplay').hidden,false);
@@ -101,7 +118,7 @@ async function run(){
   assert.equal(context.$('digitalPaymentsView').hidden,true);
   assert.equal(context.$('mvList').children.length,1);
   context.digitalController.requiresConnection=()=>true;context.viewButtons[0].onclick();
-  assert.equal(context.$('digitalPaymentsView').hidden,false);assert.equal(context.$('movementsView').hidden,true);
+  assert.equal(context.$('digitalPaymentsView').hidden,true);assert.equal(context.$('movementsView').hidden,false);
   context.digitalController.requiresConnection=()=>false;context.viewButtons[0].onclick();
   assert.equal(context.$('movementsView').hidden,false);
   const set=(id,value)=>context.$('mv'+id).value=value;
@@ -120,6 +137,7 @@ async function run(){
   assert.equal(vm.runInContext('movements.closings[0].counted',context),260000);
   context.renderMovementTable('2026-12-27');
   assert.equal(context.$('mvList').children.length,3);
+  assert.equal(context.$('mvList').children[0].children.length,10);
   const beforeSelection=vm.runInContext('JSON.stringify(movements)',context);
   context.selectMovementValue('entry:'+id+':entry');context.selectMovementValue('digital:2026-12-27:entry');
   assert.match(context.$('mvSelectionSummary').textContent,/Suma: 350000/);assert.equal(context.$('mvSelectionBar').hidden,false);
@@ -180,7 +198,7 @@ async function run(){
   assert.equal(context.$('mvList').children.length,3);
   context.toggleMovementDigitals('2026-12-27');assert.equal(context.$('mvList').children.length,4);
   const detail=context.$('mvList').children[1].children[0].children[0];
-  assert.equal(detail.id,'mvDigitalDetails');assert.equal(detail.children[1].children.length,2);
+  assert.equal(detail.id,'mvDigitalDetails');assert.equal(detail.children[0].children[0].children.length,5);assert.equal(detail.children[1].children.length,2);
   assert.equal(context.$('mvTableTotals').textContent,beforeGroupTotals);
   context.toggleMovementDigitals('2026-12-27');assert.equal(context.$('mvList').children.length,3);
   assert.equal(vm.runInContext('JSON.stringify(movements)',context),beforeGroup);
@@ -188,9 +206,53 @@ async function run(){
   const partiallyOmitted=vm.runInContext("groupMovementDigitals(Movements.ledger(movements,'2026-12-27')).find(r=>r.groupRows)",context);
   assert.equal(partiallyOmitted.entry,60000);assert.equal(partiallyOmitted.groupOmitted,false);
   vm.runInContext('movementOmitted.clear()',context);
-  context.save=async()=>{throw Error('Disk full')};set('Id','');set('Type','expense');set('Account','cash');set('Amount','10000');
+
+  context.renderMovementTable('2026-12-27');
+  const beforeDigitalEdit=vm.runInContext('JSON.stringify(movements)',context);
+  const currentEditor=()=>vm.runInContext('movementDigitalEditor',context);
+  const keyEvent=key=>({key,preventDefault(){},stopPropagation(){}});
+  vm.runInContext("movementValueCells.get('digital-group:2026-12-27:entry').button.ondblclick({preventDefault(){},stopPropagation(){}})",context);
+  assert.ok(currentEditor());assert.equal(html.includes('id="mvDigitalEdit"'),false);
+  currentEditor().input.value='200000';assert.equal(vm.runInContext('JSON.stringify(movements)',context),beforeDigitalEdit);
+  await currentEditor().input.onkeydown(keyEvent('Escape'));assert.equal(currentEditor(),null);assert.equal(vm.runInContext('JSON.stringify(movements)',context),beforeDigitalEdit);
+  context.openMovementDigitalEditor('2026-12-27');currentEditor().input.value='210000';currentEditor().input.onblur();assert.equal(currentEditor(),null);assert.equal(vm.runInContext('JSON.stringify(movements)',context),beforeDigitalEdit);
+  context.openMovementDigitalEditor('2026-12-27');currentEditor().input.value='200000';await currentEditor().input.onkeydown(keyEvent('Enter'));
+  assert.equal(currentEditor(),null);assert.equal(vm.runInContext('movements.digitalTotals[0].amount',context),200000);assert.equal(vm.runInContext('movements.closings[0].digitalTotal',context),150000);
+  context.openMovementClosing();assert.equal(context.$('mvDigitalTotal').value,'200000');
+  assert.equal(context.$('mvCloseSummary').children.some(row=>row.children[0].textContent==='Efectivo de ventas'),false);
+  await context.$('mvCloseForm').onsubmit({preventDefault(){}});
+  assert.equal(vm.runInContext('movements.digitalTotals.length',context),0);assert.equal(vm.runInContext('movements.closings[0].digitalTotal',context),200000);
+  context.openMovementDigitalEditor('2026-12-27');currentEditor().input.value='1000';await currentEditor().input.onkeydown(keyEvent('Enter'));
+  assert.ok(currentEditor());assert.ok(currentEditor().error.textContent);context.cancelMovementDigitalEditor();
+  context.save=async()=>{throw Error('Disk full')};
+  const beforeFailedDigitalEdit=vm.runInContext('JSON.stringify(movements)',context);
+  context.openMovementDigitalEditor('2026-12-27');currentEditor().input.value='220000';await currentEditor().input.onkeydown(keyEvent('Enter'));
+  assert.equal(vm.runInContext('JSON.stringify(movements)',context),beforeFailedDigitalEdit);assert.ok(currentEditor());assert.equal(currentEditor().input.disabled,false);context.cancelMovementDigitalEditor();
+  set('Id','');set('Type','expense');set('Account','cash');set('Amount','10000');
   await context.$('mvForm').onsubmit({preventDefault(){}});assert.equal(vm.runInContext('movements.entries.length',context),1);
   const source=fs.readFileSync('app.js','utf8');assert.match(source,/storeLogo, digitalPayments, movements/);assert.match(source,/movements: Movements.normalize\(restored.movements\)/);assert.match(source,/movements=Movements.normalize\(result.movements\)/);
-  console.log('Movimientos OK: conciliación, acumulado, fechas, edición, resumen sin duplicados, cierre y reversión ante fallo de guardado.');
+  context.save=async()=>{};
+  context.closedDaysFixture=M.normalize({entries:[
+    {id:'closedA',date:'2026-12-25',type:'sale',account:'cash',amount:100000,description:'CERRADO A'},
+    {id:'closedB',date:'2026-12-26',type:'sale',account:'cash',amount:200000,description:'CERRADO B'},
+    {id:'openC',date:'2026-12-27',type:'sale',account:'cash',amount:300000,description:'ABIERTO C'}
+  ],digital:[{date:'2026-12-25',amount:40000},{date:'2026-12-26',amount:80000}],closings:[
+    {date:'2026-12-25',counted:60000,digitalTotal:40000,baseAmount:0},
+    {date:'2026-12-26',counted:120000,digitalTotal:80000,baseAmount:0}
+  ]});
+  vm.runInContext('movements=closedDaysFixture;movementOmitted.clear();',context);
+  set('Day','');set('Search','');set('FilterType','');set('FilterAccount','');set('FilterCategory','');context.renderMovements();
+  assert.equal(context.$('mvDay').value,'');assert.equal(context.$('mvList').children.length,4);
+  assert.match(context.$('mvTableTotals').textContent,/Neto: 300000/);
+  assert.ok(context.$('mvList').children.every(row=>row.children[0].textContent!=='2026-12-27'));
+  context.toggleMovementDigitals('2026-12-25');context.toggleMovementDigitals('2026-12-26');
+  assert.equal(context.$('mvDay').value,'');assert.equal(context.$('mvList').children.length,6);
+  const detailIds=context.$('mvList').children.filter(row=>row.className==='mv-digital-detail-row').map(row=>row.children[0].children[0].id);
+  assert.equal(new Set(detailIds).size,2);assert.equal(context.$('mvList').children.length,6);
+  assert.match(context.$('mvTableTotals').textContent,/Neto: 300000/);
+  context.$('mvOpenClosing').onclick();assert.equal(context.$('mvCloseDate').textContent,'2026-12-27');context.$('mvClosing').close();
+  set('Day','2026-12-27');context.$('mvDay').onchange();assert.equal(context.$('mvList').children.length,1);assert.match(context.$('mvTableTotals').textContent,/Neto: 300000/);
+  set('Day','');context.$('mvDay').onchange();assert.equal(context.$('mvList').children.length,4);
+  console.log('Movimientos OK: inicio en Separados, cierres juntos sin fecha, agrupación por día, conciliación, selección, edición y reversión ante fallo.');
 }
 run().catch(e=>{console.error(e);process.exitCode=1});

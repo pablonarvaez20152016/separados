@@ -6,11 +6,20 @@ const Movements = (() => {
   const amount = value => Number.isSafeInteger(value) && value >= 0;
   function normalizeDigitalRows(rows) {
     const unique=new Map();
-    for(const r of rows)if(r&&typeof r.id==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(r.id)&&amount(r.amount)&&r.amount>0&&!unique.has(r.id))unique.set(r.id,{id:r.id,amount:r.amount,payer:String(r.payer||'').slice(0,160),reference:String(r.reference||'').slice(0,80),verified:r.verified===true});
+    for(const r of rows)if(r&&typeof r.id==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(r.id)&&amount(r.amount)&&r.amount>0&&!unique.has(r.id))unique.set(r.id,{
+      id:r.id,amount:r.amount,payer:String(r.payer||'').slice(0,160),reference:String(r.reference||'').slice(0,80),verified:r.verified===true,
+      ...(['nequi','bold'].includes(r.provider)?{provider:r.provider}:{}),
+      ...(typeof r.referenceKey==='string'&&/^(?:nequi|bold):[A-Z0-9._/-]{3,100}$/i.test(r.referenceKey)?{referenceKey:r.referenceKey}:{})
+    });
     return [...unique.values()];
   }
   function mergeDigitalRows(previous,incoming,excluded=[]) {
-    const matches=(a,b)=>a.id===b.id||a.reference&&b.reference&&a.reference.toUpperCase()===b.reference.toUpperCase();
+    const matches=(a,b)=>{
+      if(a.id===b.id)return true;
+      if(a.referenceKey&&b.referenceKey)return a.referenceKey.toUpperCase()===b.referenceKey.toUpperCase();
+      if(a.provider&&b.provider&&a.provider!==b.provider)return false;
+      return a.reference&&b.reference&&a.reference.toUpperCase()===b.reference.toUpperCase();
+    };
     const rows=[];
     for(const row of normalizeDigitalRows([...previous,...incoming])) {
       if(excluded.some(x=>matches(x,row)))continue;
@@ -21,7 +30,7 @@ const Movements = (() => {
     return rows;
   }
   function normalize(value={}) {
-    return {baseRules:(Array.isArray(value?.baseRules)?value.baseRules:[]).filter(r=>r&&date(r.date)&&typeof r.enabled==='boolean'&&amount(r.amount)).map(r=>({date:r.date,enabled:r.enabled,amount:r.amount})),entries:(Array.isArray(value?.entries)?value.entries:[]).filter(r=>r && typeof r.id==='string' && date(r.date) && Object.hasOwn(types,r.type) && ['cash','digital'].includes(r.account) && amount(r.amount) && r.amount>0).map(r=>({id:r.id,date:r.date,type:r.type,account:r.account,amount:r.amount,description:String(r.description||'').slice(0,200),user:String(r.user||'').slice(0,80)})),
+    return {digitalTotals:(Array.isArray(value?.digitalTotals)?value.digitalTotals:[]).filter(r=>r&&date(r.date)&&amount(r.amount)).map(r=>({date:r.date,amount:r.amount})),baseRules:(Array.isArray(value?.baseRules)?value.baseRules:[]).filter(r=>r&&date(r.date)&&typeof r.enabled==='boolean'&&amount(r.amount)).map(r=>({date:r.date,enabled:r.enabled,amount:r.amount})),entries:(Array.isArray(value?.entries)?value.entries:[]).filter(r=>r && typeof r.id==='string' && date(r.date) && Object.hasOwn(types,r.type) && ['cash','digital'].includes(r.account) && amount(r.amount) && r.amount>0).map(r=>({id:r.id,date:r.date,type:r.type,account:r.account,amount:r.amount,description:String(r.description||'').slice(0,200),user:String(r.user||'').slice(0,80)})),
       digital:(Array.isArray(value?.digital)?value.digital:[]).filter(r=>r && date(r.date) && amount(r.amount)).map(r=>({date:r.date,amount:Array.isArray(r.rows)?normalizeDigitalRows(r.rows).reduce((n,row)=>n+row.amount,0):r.amount,account:String(r.account||''),updated:String(r.updated||''),user:String(r.user||'').slice(0,80),...(Array.isArray(r.rows)?{rows:normalizeDigitalRows(r.rows)}:{})})),
       closings:(Array.isArray(value?.closings)?value.closings:[]).filter(r=>r && date(r.date) && amount(r.counted)).map(r=>({date:r.date,counted:r.counted,...(amount(r.digitalTotal)?{digitalTotal:r.digitalTotal}:{}),baseAmount:amount(r.baseAmount)?r.baseAmount:0,user:String(r.user||'').slice(0,80)}))};
   }
@@ -41,14 +50,15 @@ const Movements = (() => {
   function closingDigital(state, day) {
     const recorded=state.digital.filter(r=>r.date===day).reduce((n,r)=>n+r.amount,0)+state.entries.filter(r=>r.date===day&&r.type==='digitalDetail').reduce((n,r)=>n+r.amount,0);
     const closing=state.closings.find(r=>r.date===day);
-    const pending=Math.max(0,(closing?.digitalTotal??recorded)-recorded);
+    const manualTotal=(state.digitalTotals||[]).find(r=>r.date===day);
+    const pending=Math.max(0,(manualTotal?.amount??closing?.digitalTotal??recorded)-recorded);
     return {recorded,pending,total:recorded+pending};
   }
   function previewClosing(state, day, digitalTotal) {
     if(!date(day)||!amount(digitalTotal))throw Error('Revisa la fecha y el total digital.');
     const recorded=closingDigital(state,day).recorded;
     if(digitalTotal<recorded)throw Error('El total digital no puede ser menor que los pagos ya registrados. Revisa esos registros.');
-    const preview={...state,closings:[...state.closings.filter(r=>r.date!==day),{date:day,counted:0,digitalTotal,baseAmount:dailyBase(state,day)}]};
+    const preview={...state,digitalTotals:(state.digitalTotals||[]).filter(r=>r.date!==day),closings:[...state.closings.filter(r=>r.date!==day),{date:day,counted:0,digitalTotal,baseAmount:dailyBase(state,day)}]};
     return {recorded,pending:digitalTotal-recorded,day:totals(preview,day),balance:totals(preview,day)};
   }
   function totals(state, day, cumulative=false) {
@@ -59,7 +69,7 @@ const Movements = (() => {
       if(r.type==='sale') {sales+=r.amount;cash+=r.amount;continue;}
       const sign=['expense','adjustDown'].includes(r.type)?-1:1;
       if(r.account==='cash') cash+=sign*r.amount; else digital+=sign*r.amount;
-      if(r.type==='expense') expenses+=r.amount;
+      if(sign<0) expenses+=r.amount;
     }
     const days=new Set([...state.digital,...state.entries,...state.closings].filter(r=>include(r.date)).map(r=>r.date));
     const verified=[...days].reduce((n,d)=>n+closingDigital(state,d).total,0);
@@ -87,7 +97,12 @@ const Movements = (() => {
         note:r.type==='sale'?'Total registrado: '+r.amount+' COP · Digital descontado: '+deduction+' COP':''};
     });
     if(dailyBase(state,day)) rows.unshift({key:'base:'+day,date:day,type:'dailyBase',account:'cash',category:'Base de caja',concept:'Base diaria de caja',entry:dailyBase(state,day),exit:0,user:'',note:'',synthetic:true});
-    if(snapshot?.rows) for(const payment of snapshot.rows) rows.push({key:'digital:'+day+':'+payment.id,date:day,type:'digitalDaily',account:'digital',category:'Digital del d\u00eda',concept:payment.payer||'Pago digital',entry:payment.amount,exit:0,user:snapshot.user,note:(payment.verified?'Verificado en Nequi (manual)':'Detectado por correo')+(payment.reference?' \u00b7 Ref.: '+payment.reference:''),synthetic:true});
+    if(snapshot?.rows) for(const payment of snapshot.rows) {
+      const platform=payment.provider==='bold'?'Bold':'Nequi';
+      rows.push({key:'digital:'+day+':'+payment.id,date:day,type:'digitalDaily',account:'digital',category:'Digital del día',
+        concept:payment.payer||(payment.provider==='bold'?'Pago Bold':'Pago digital'),entry:payment.amount,exit:0,user:snapshot.user,
+        note:(payment.verified?'Verificado en '+platform+' (manual)':'Detectado por correo')+' · '+platform+(payment.reference?' · Ref.: '+payment.reference:''),synthetic:true});
+    }
     else if(snapshot) rows.push({key:'digital:'+day,date:day,type:'digitalDaily',account:'digital',category:'Digital del día',concept:'Pagos digitales verificados del día',entry:snapshot.amount,exit:0,user:snapshot.user,note:'Resumen de Gmail. Actualizar desde Pagos digitales.',synthetic:true});
     if(reconciliation.pending) rows.push({key:'closing:'+day,date:day,type:'closingDigital',account:'digital',category:'Digital pendiente de desglose',concept:'Digital de cierre pendiente de desglose',entry:reconciliation.pending,exit:0,user:state.closings.find(r=>r.date===day)?.user||'',note:'Diferencia del cierre. Se reduce al registrar pagos digitales faltantes.',synthetic:true});
     if(remaining) rows.push({key:'reconcile:'+day,date:day,type:'reconcile',account:'cash',category:'Conciliación',concept:'Digital superior al total de ventas registrado',entry:0,exit:remaining,user:'',note:'Compensa la distribución; revisa las ventas registradas.',synthetic:true});
@@ -102,7 +117,7 @@ const movementOmitted=new Set();
 const movementValueSelection=new Map(),movementValueCells=new Map();
 let movementSelectionContext='',movementSelectionAnchor='';
 let movementDrag=null;
-let movementDigitalExpanded=false,movementDigitalToggle=null;
+const movementDigitalExpandedDays=new Set(),movementDigitalToggles=new Map();
 const movementValueRowPositions=new Map();
 const movementValueColumnPositions={entry:0,exit:1,balance:2};
 function updateMovementSelection() {
@@ -154,9 +169,10 @@ function movementValueCell(tr,row,column,value,cls,label) {
   button.setAttribute('aria-label','Seleccionar '+label+': '+money(value)+' \u00b7 '+row.concept);
   button.setAttribute('title','Arrastra con el bot\u00f3n izquierdo para sumar un rango. Ctrl: agregar otro rango.');
   button.onpointerdown=e=>beginMovementDrag(id,e);
+  if(row.groupRows&&column==='entry'){button.ondblclick=e=>{e.preventDefault();e.stopPropagation();openMovementDigitalEditor(row.date);};button.setAttribute('title','Doble clic: editar total digital. Arrastra: seleccionar para sumar.');}
   button.ondragstart=e=>e.preventDefault();
   button.onclick=e=>{if(e.detail===0||e.pointerType==='touch'||e.pointerType==='pen')selectMovementValue(id,e);};
-  td.append(button);movementValueCells.set(id,{button,value,column,rowIndex:movementValueRowPositions.get(row.key)});
+  td.append(button);movementValueCells.set(id,{button,value,column,rowIndex:movementValueRowPositions.get(row.key),host:td,day:row.date,digital:!!row.groupRows&&column==='entry'});
 }
 function mvNode(tag,text,cls) {const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;}
 function setMovementSaveLabel(label) { $('mvSave').setAttribute('aria-label',label);$('mvSave').setAttribute('title',label); }
@@ -189,12 +205,44 @@ async function saveMovementDigital(day,amount,account,updated,rows,excluded=[]) 
   if(!Number.isSafeInteger(amount))throw Error('El acumulado digital supera el l\u00edmite permitido.');
   await persistMovements({...movements,digital:[...movements.digital.filter(r=>r.date!==day),{date:day,amount,account,updated,user:typeof seller==='string'?seller:'',...(rows!==undefined?{rows}:{} )}]});
 }
+let movementDigitalEditor=null;
+function cancelMovementDigitalEditor(restore=true) {
+  const editor=movementDigitalEditor;if(!editor||(editor.saving&&restore))return;
+  movementDigitalEditor=null;
+  if(restore)editor.cell.host.replaceChildren(editor.cell.button);
+}
+function openMovementDigitalEditor(day=$('mvDay').value) {
+  if(!key||movementBusy||!Movements.date(day))return;
+  const cell=[...movementValueCells.values()].find(item=>item.day===day&&item.digital);if(!cell)return;
+  cancelMovementDigitalEditor();clearMovementSelection();
+  const input=mvNode('input',undefined,'mv-inline-digital'),error=mvNode('span',undefined,'mv-inline-digital-error');
+  input.type='text';input.inputMode='numeric';input.value=formatInteger(Movements.closingDigital(movements,day).total);
+  input.setAttribute('aria-label','Total de ventas digitales en pesos. Enter guarda, Escape cancela.');
+  error.setAttribute('role','alert');
+  const editor={day,cell,input,error,saving:false};movementDigitalEditor=editor;
+  cell.host.replaceChildren();cell.host.append(input,error);
+  input.onkeydown=async event=>{
+    if(event.key==='Enter'){event.preventDefault();event.stopPropagation();await saveMovementDigitalEditor();}
+    else if(event.key==='Escape'){event.preventDefault();event.stopPropagation();cancelMovementDigitalEditor();cell.button.focus();}
+  };
+  input.onblur=()=>{if(movementDigitalEditor===editor&&!editor.saving)cancelMovementDigitalEditor();};
+  input.focus();input.select?.();
+}
+async function saveMovementDigitalEditor() {
+  const editor=movementDigitalEditor;if(!editor||editor.saving||!key||movementBusy)return;
+  try {const amount=Movements.parse(editor.input.value,true);Movements.previewClosing(movements,editor.day,amount);
+    editor.saving=true;editor.input.disabled=true;editor.error.textContent='';editor.input.setAttribute('aria-invalid','false');
+    await persistMovements({...movements,digitalTotals:[...(movements.digitalTotals||[]).filter(r=>r.date!==editor.day),{date:editor.day,amount}]});
+    if(movementDigitalEditor===editor){movementDigitalEditor=null;renderMovements();[...movementValueCells.values()].find(item=>item.digital&&item.day===editor.day)?.button.focus();}
+  }catch(error){if(movementDigitalEditor===editor){editor.error.textContent=error.message||'No se pudo guardar.';editor.input.setAttribute('aria-invalid','true');}}
+  finally{editor.saving=false;editor.input.disabled=false;}
+}
 let movementClosingDay='';
 function movementDifference() {
   if(!movementClosingDay)return;
   try {
     const preview=Movements.previewClosing(movements,movementClosingDay,Movements.parse($('mvDigitalTotal').value,true));
-    const rows=[['Base de caja',Movements.dailyBase(movements,movementClosingDay)||movements.entries.filter(r=>r.date===movementClosingDay&&r.type==='initial'&&r.account==='cash').reduce((n,r)=>n+r.amount,0)],['Ventas del d\u00eda',preview.day.sales],['Digital registrado',preview.recorded],['Digital pendiente de desglose',preview.pending],['Efectivo de ventas',preview.day.sales-preview.recorded-preview.pending],['Gastos del d\u00eda',preview.day.expenses],['Efectivo esperado al cierre',preview.balance.cash]];
+    const rows=[['Base de caja',Movements.dailyBase(movements,movementClosingDay)||movements.entries.filter(r=>r.date===movementClosingDay&&r.type==='initial'&&r.account==='cash').reduce((n,r)=>n+r.amount,0)],['Ventas del d\u00eda',preview.day.sales],['Digital registrado',preview.recorded],['Digital pendiente de desglose',preview.pending],['Gastos del d\u00eda',preview.day.expenses],['Efectivo esperado al cierre',preview.balance.cash]];
     $('mvCloseSummary').replaceChildren();
     for(const [label,value] of rows){const row=mvNode('div');row.append(mvNode('span',label),mvNode('strong',money(value)));$('mvCloseSummary').append(row);}
     $('mvCloseError').textContent='';$('mvCloseSave').disabled=movementBusy;
@@ -203,7 +251,7 @@ function movementDifference() {
     return preview;
   }catch(error){$('mvCloseError').textContent=error.message;$('mvCloseSave').disabled=true;$('mvCloseSummary').replaceChildren();$('mvDifference').textContent='';return null;}
 }
-function openMovementClosing(day=$('mvDay').value) {
+function openMovementClosing(day=$('mvDay').value||DigitalPayments.civilDate()) {
   if(!key||movementBusy||!Movements.date(day))return;
   movementClosingDay=day;
   const closing=movements.closings.find(r=>r.date===day);
@@ -213,11 +261,10 @@ function openMovementClosing(day=$('mvDay').value) {
   movementDifference();$('mvClosing').showModal();
 }
 function renderMovements() {
-  if(!$('mvDay').value) $('mvDay').value=DigitalPayments.civilDate();
   if(!$('mvDate').value) resetMovementForm();
-  const day=$('mvDay').value;if(!Movements.date(day))return;
+  const day=$('mvDay').value;if(day&&!Movements.date(day))return;
   updateMovementDate();
-  const t=Movements.totals(movements,day), b=Movements.totals(movements,day,true);
+  const b=Movements.totals(movements,day||DigitalPayments.civilDate(),true);
   function cards(id,items) {const target=$(id);target.replaceChildren();for(const [label,value] of items){const box=mvNode('div');box.append(mvNode('span',label),mvNode('strong',money(value)));target.append(box);}}
   cards('mvBalances',[['Efectivo esperado',b.cash],['Digital esperado',b.digital],['Total disponible esperado',b.total]]);
   renderMovementTable(day);
@@ -258,17 +305,17 @@ function initializeMovements() {
   $('mvClosing').addEventListener('cancel',e=>{if(movementBusy)e.preventDefault();});
   $('mvDescriptionToggle').onclick=()=>{const show=$('mvDescriptionDetails').hidden;setMovementDescription(show);if(show)$('mvDescription').focus();};
   $('mvType').onchange=updateMovementType;$('mvCancel').onclick=resetMovementForm;
-  $('mvDay').onchange=()=>{if(!Movements.date($('mvDay').value))return;renderMovements();if(!$('mvId').value){$('mvDate').value=$('mvDay').value;updateMovementDate();}};
+  $('mvDay').onchange=()=>{if($('mvDay').value&&!Movements.date($('mvDay').value))return;renderMovements();if(!$('mvId').value){$('mvDate').value=$('mvDay').value||DigitalPayments.civilDate();updateMovementDate();}};
   $('mvSearch').oninput=()=>renderMovementTable($('mvDay').value);
   for(const id of ['mvFilterType','mvFilterAccount','mvFilterCategory','mvOrder']) $(id).onchange=()=>renderMovementTable($('mvDay').value);
   $('mvClearOmitted').onclick=()=>{movementOmitted.clear();renderMovementTable($('mvDay').value);};$('mvCounted').oninput=movementDifference;
   $('mvForm').onsubmit=async e=>{e.preventDefault();if(!key||movementBusy)return;
-    try {const type=$('mvType').value,date=$('mvDate').value,account=type==='digitalDetail'?'digital':type==='sale'?'cash':$('mvAccount').value;
+    try {const allClosings=!$('mvDay').value,type=$('mvType').value,date=$('mvDate').value,account=type==='digitalDetail'?'digital':type==='sale'?'cash':$('mvAccount').value;
       if(!Movements.date(date)||!Object.hasOwn(Movements.types,type)||!['cash','digital'].includes(account))throw Error('Revisa fecha, tipo y medio.');
       const id=$('mvId').value||crypto.randomUUID(), row={id,date,type,account,amount:Movements.parse($('mvAmount').value),description:$('mvDescription').value.trim(),user:movements.entries.find(r=>r.id===id)?.user||(typeof seller==='string'?seller:'')};
       const entries=[...movements.entries.filter(r=>r.id!==id),row];
       if(!Number.isSafeInteger(entries.reduce((n,r)=>n+r.amount,0)))throw Error('El acumulado supera el límite permitido.');
-      await persistMovements({...movements,entries});$('mvDay').value=date;resetMovementForm();$('mvDate').value=date;renderMovements();$('mvMessage').textContent='';
+      await persistMovements({...movements,entries});$('mvDay').value=allClosings?'':date;resetMovementForm();$('mvDate').value=date;renderMovements();$('mvMessage').textContent='';
     }catch(err){$('mvMessage').textContent=err.message||'No se pudo guardar.';}
   };
   $('mvCloseForm').onsubmit=async e=>{
@@ -277,7 +324,7 @@ function initializeMovements() {
     try {const date=movementClosingDay,digitalTotal=Movements.parse($('mvDigitalTotal').value,true);
       if(!$('mvCounted').value.trim()&&preview.balance.cash<0)throw Error('El efectivo esperado es negativo. Revisa los registros o ingresa el efectivo contado.');
       const counted=$('mvCounted').value.trim()?Movements.parse($('mvCounted').value,true):preview.balance.cash;
-      await persistMovements({...movements,closings:[...movements.closings.filter(r=>r.date!==date),{date,counted,digitalTotal,baseAmount:Movements.dailyBase(movements,date),user:typeof seller==='string'?seller:''}]});
+      await persistMovements({...movements,digitalTotals:(movements.digitalTotals||[]).filter(r=>r.date!==date),closings:[...movements.closings.filter(r=>r.date!==date),{date,counted,digitalTotal,baseAmount:Movements.dailyBase(movements,date),user:typeof seller==='string'?seller:''}]});
       $('mvClosing').close();renderMovements();$('mvMessage').textContent='';
     }catch(error){$('mvCloseError').textContent=error.message||'No se pudo terminar el cierre.';}
   };
@@ -303,22 +350,27 @@ function movementActionIcon(label,kind,handler) {
   path.setAttribute('d',paths[kind]);svg.append(path);button.append(svg);return button;
 }
 function groupMovementDigitals(rows) {
+  const dates=[...new Set(rows.map(row=>row.date))].sort();
+  if(dates.length>1)return dates.flatMap(date=>groupMovementDigitals(rows.filter(row=>row.date===date)));
   const digital=rows.filter(r=>['digitalDaily','digitalDetail','closingDigital'].includes(r.type));
   if(!digital.length)return rows;
   const active=digital.filter(r=>!movementOmitted.has(r.key));
   const group={key:digital.length===1?digital[0].key:'digital-group:'+digital[0].date,date:digital[0].date,type:'digitalGroup',account:'digital',category:'Ventas digitales',concept:'Ventas digitales ('+digital.length+')',entry:active.reduce((n,r)=>n+r.entry,0),exit:active.reduce((n,r)=>n+r.exit,0),user:'',note:'',synthetic:true,groupRows:digital,groupOmitted:active.length===0};
   return [...rows.filter(r=>!digital.includes(r)),group];
 }
-function toggleMovementDigitals(day) {movementDigitalExpanded=!movementDigitalExpanded;renderMovementTable(day);movementDigitalToggle?.focus();}
+function toggleMovementDigitals(day) {
+  if(movementDigitalExpandedDays.has(day))movementDigitalExpandedDays.delete(day);else movementDigitalExpandedDays.add(day);
+  renderMovementTable($('mvDay').value);movementDigitalToggles.get(day)?.focus();
+}
 function movementDigitalDetails(group,day) {
-  const tr=mvNode('tr',undefined,'mv-digital-detail-row'),td=mvNode('td');td.colSpan=11;tr.append(td);
-  const table=mvNode('table',undefined,'mv-digital-details-table');table.id='mvDigitalDetails';table.setAttribute('aria-label','Registros de ventas digitales');
+  const tr=mvNode('tr',undefined,'mv-digital-detail-row'),td=mvNode('td');td.colSpan=10;tr.append(td);
+  const table=mvNode('table',undefined,'mv-digital-details-table');table.id=day?'mvDigitalDetails':'mvDigitalDetails-'+group.date;table.setAttribute('aria-label','Registros de ventas digitales del '+formatCivilDate(group.date));
   const head=mvNode('thead'),header=mvNode('tr');
-  for(const title of ['Concepto','Tipo','Valor','Usuario','Omit.','Acciones']){const th=mvNode('th',title);th.setAttribute('scope','col');header.append(th);}head.append(header);table.append(head);
+  for(const title of ['Concepto','Tipo','Valor','Omit.','Acciones']){const th=mvNode('th',title);th.setAttribute('scope','col');header.append(th);}head.append(header);table.append(head);
   const body=mvNode('tbody');table.append(body);
   for(const r of group.groupRows){const row=mvNode('tr',undefined,movementOmitted.has(r.key)?'mv-omitted':'');
     const concept=mvNode('td',r.concept);if(r.note)concept.append(mvNode('span',r.note,'dp-meta'));row.append(concept);
-    row.append(mvNode('td',r.type==='closingDigital'?'Pendiente de desglose':r.type==='digitalDetail'?'Digital desglosado':'Pago digital'),mvNode('td',money(r.entry-r.exit),'mv-money'),mvNode('td',r.user||'\u2014'));
+    row.append(mvNode('td',r.type==='closingDigital'?'Pendiente de desglose':r.type==='digitalDetail'?'Digital desglosado':'Pago digital'),mvNode('td',money(r.entry-r.exit),'mv-money'));
     const omit=mvNode('td'),label=mvNode('label',undefined,'mv-omit-label'),check=mvNode('input');check.type='checkbox';check.checked=movementOmitted.has(r.key);check.setAttribute('aria-label','Omitir '+r.concept);check.onchange=()=>{if(check.checked)movementOmitted.add(r.key);else movementOmitted.delete(r.key);renderMovementTable(day);};label.append(check);omit.append(label);row.append(omit);
     const actions=mvNode('td'),buttons=mvNode('div',undefined,'mv-action-group');actions.append(buttons);row.append(actions);
     if(!r.synthetic)buttons.append(movementActionIcon('Editar '+r.concept,'edit',()=>editMovement(r)),movementActionIcon('Eliminar '+r.concept,'delete',()=>deleteMovement(r)));
@@ -329,41 +381,44 @@ function movementDigitalDetails(group,day) {
   td.append(table);return tr;
 }
 function renderMovementTable(day) {
+  cancelMovementDigitalEditor(false);
   finishMovementDrag();movementValueRowPositions.clear();
   const selectionContext=JSON.stringify([day,$('mvSearch').value,$('mvFilterType').value,$('mvFilterAccount').value,$('mvFilterCategory').value]);
-  if(selectionContext!==movementSelectionContext){movementValueSelection.clear();movementSelectionAnchor='';movementSelectionContext=selectionContext;movementDigitalExpanded=false;}
+  if(selectionContext!==movementSelectionContext){movementValueSelection.clear();movementSelectionAnchor='';movementSelectionContext=selectionContext;movementDigitalExpandedDays.clear();}
   movementValueCells.clear();
   const q=$('mvSearch').value.trim().toLocaleLowerCase('es');
-  const filteredRows=Movements.ledger(movements,day).filter(r=>(!q||(r.concept+' '+r.note).toLocaleLowerCase('es').includes(q))&&
+  const dates=day?[day]:[...new Set(movements.closings.map(closing=>closing.date))].sort();
+  $('mvRecordsTitle').textContent=day?'Registros del día':'Todos los cierres';
+  const filteredRows=dates.flatMap(date=>Movements.ledger(movements,date)).filter(r=>(!q||(r.concept+' '+r.note).toLocaleLowerCase('es').includes(q))&&
     (!$('mvFilterType').value||r.type===$('mvFilterType').value)&&(!$('mvFilterAccount').value||r.account===$('mvFilterAccount').value)&&
     (!$('mvFilterCategory').value||r.category===$('mvFilterCategory').value));
-  const rows=groupMovementDigitals(filteredRows);movementDigitalToggle=null;
+  const rows=groupMovementDigitals(filteredRows);movementDigitalToggles.clear();
   let balance=0,entry=0,exit=0;
   const calculated=rows.map(r=>{if(!(r.groupRows?r.groupOmitted:movementOmitted.has(r.key))){entry+=r.entry;exit+=r.exit;balance+=r.entry-r.exit;}return {...r,balance};});
   if($('mvOrder').value!=='asc')calculated.reverse();
   calculated.forEach((row,index)=>movementValueRowPositions.set(row.key,index));
   const list=$('mvList');list.replaceChildren();
   function cell(tr,text,cls){const td=mvNode('td',text,cls);tr.append(td);return td;}
-  if(!calculated.length){const tr=mvNode('tr');const td=cell(tr,'No hay registros para esta fecha y estos filtros.','dp-empty');td.colSpan=11;list.append(tr);}
+  if(!calculated.length){const tr=mvNode('tr');const td=cell(tr,!day&&!movements.closings.length?'Aún no hay cierres guardados. Elige una fecha para ver sus movimientos.':'No hay registros para esta fecha y estos filtros.','dp-empty');td.colSpan=10;list.append(tr);}
   const typeLabels={...Movements.types,dailyBase:'Base diaria',digitalGroup:'Ingreso digital',digitalDaily:'Ingreso digital',closingDigital:'Digital de cierre',reconcile:'Ajuste de conciliación'};
-  for(const r of calculated){const tr=mvNode('tr',undefined,(r.groupRows?r.groupOmitted:movementOmitted.has(r.key))?'mv-omitted':'');
+  for(const r of calculated){const digitalExpanded=movementDigitalExpandedDays.has(r.date);const tr=mvNode('tr',undefined,(r.groupRows?r.groupOmitted:movementOmitted.has(r.key))?'mv-omitted':'');
     cell(tr,formatCivilDate(r.date));const concept=cell(tr,r.groupRows?undefined:r.concept,'mv-concept');
-    if(r.groupRows){const toggle=mvNode('button',(movementDigitalExpanded?'\u2212 ':'+ ')+r.concept,'mv-digital-toggle');toggle.type='button';toggle.setAttribute('aria-expanded',String(movementDigitalExpanded));if(movementDigitalExpanded)toggle.setAttribute('aria-controls','mvDigitalDetails');toggle.onclick=()=>toggleMovementDigitals(day);movementDigitalToggle=toggle;concept.append(toggle);tr.className+=' mv-digital-group';tr.onclick=e=>{if(!e.target?.closest?.('button,input,a,label'))toggleMovementDigitals(day);};}
+    if(r.groupRows){const toggle=mvNode('button',(digitalExpanded?'\u2212 ':'+ ')+r.concept,'mv-digital-toggle');toggle.type='button';toggle.setAttribute('aria-expanded',String(digitalExpanded));if(digitalExpanded)toggle.setAttribute('aria-controls',day?'mvDigitalDetails':'mvDigitalDetails-'+r.date);toggle.onclick=()=>toggleMovementDigitals(r.date);movementDigitalToggles.set(r.date,toggle);concept.append(toggle);tr.className+=' mv-digital-group';tr.onclick=e=>{if(!e.target?.closest?.('button,input,a,label'))toggleMovementDigitals(r.date);};}
     if(r.note)concept.append(mvNode('span',r.type==='sale'?'Total: '+money(r.amount)+' · Digital: '+money(r.amount-r.entry):r.note,'dp-meta'));
-    cell(tr,typeLabels[r.type]);cell(tr,r.account==='cash'?'Caja / efectivo':'Nequi / digital');cell(tr,r.category);
+    cell(tr,typeLabels[r.type]);cell(tr,r.account==='cash'?'Caja / efectivo':'Digital');cell(tr,r.category);
     movementValueCell(tr,r,'entry',r.entry||r.type==='digitalDaily'||r.groupRows?r.entry:null,'mv-in','entrada');
     movementValueCell(tr,r,'exit',r.exit||null,'mv-out','salida');
-    movementValueCell(tr,r,'balance',r.balance,'','saldo acumulado');cell(tr,r.user||'\u2014');
+    movementValueCell(tr,r,'balance',r.balance,'','saldo acumulado');
     const omitCell=cell(tr);const label=mvNode('label',undefined,'mv-omit-label');const checkbox=mvNode('input');checkbox.type='checkbox';checkbox.checked=r.groupRows?r.groupOmitted:movementOmitted.has(r.key);if(r.groupRows)checkbox.indeterminate=!r.groupOmitted&&r.groupRows.some(x=>movementOmitted.has(x.key));checkbox.setAttribute('aria-label','Omitir temporalmente '+r.concept+' del '+formatCivilDate(r.date));checkbox.onchange=()=>{for(const member of r.groupRows||[r]){if(checkbox.checked)movementOmitted.add(member.key);else movementOmitted.delete(member.key);}renderMovementTable(day);};label.append(checkbox);omitCell.append(label);
     const actions=cell(tr,undefined,'mv-actions');
     const actionGroup=mvNode('div',undefined,'mv-action-group');actions.append(actionGroup);
-    if(r.groupRows)actionGroup.append(movementActionIcon(movementDigitalExpanded?'Ocultar registros digitales':'Mostrar registros digitales','mail',()=>toggleMovementDigitals(day)));
+    if(r.groupRows)actionGroup.append(movementActionIcon('Editar total digital','edit',()=>openMovementDigitalEditor(r.date)),movementActionIcon(digitalExpanded?'Ocultar registros digitales':'Mostrar registros digitales','mail',()=>toggleMovementDigitals(r.date)));
     else if(!r.synthetic) actionGroup.append(movementActionIcon('Editar '+r.concept,'edit',()=>editMovement(r)),movementActionIcon('Eliminar '+r.concept,'delete',()=>deleteMovement(r)));
     else if(r.type==='dailyBase') actionGroup.append(movementActionIcon('Base autom\u00e1tica','automatic'));
     else if(r.type==='closingDigital') actionGroup.append(movementActionIcon('Ver cierre','closing',()=>openMovementClosing(r.date)));
     else actionGroup.append(movementActionIcon('Ver pagos digitales','mail',()=>{showView('digitalPaymentsView');$('dpDate').value=r.date;$('dpDate').dispatchEvent(new Event('change'));}));
     list.append(tr);
-    if(r.groupRows&&movementDigitalExpanded)list.append(movementDigitalDetails(r,day));
+    if(r.groupRows&&digitalExpanded)list.append(movementDigitalDetails(r,day));
   }
   $('mvTableTotals').textContent='Entradas: '+money(entry)+' · Salidas: '+money(exit)+' · Neto: '+money(balance)+(movementOmitted.size?' · Simulación con omisiones temporales.':'');
   $('mvClearOmitted').hidden=!movementOmitted.size;

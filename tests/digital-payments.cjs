@@ -34,7 +34,7 @@ assert.equal(dp.civilDate(new Date(start)),day);
 assert.equal(dp.civilDate(new Date(end)),'2026-12-26');
 assert.throws(()=>dp.dayBounds('2026-02-30'));
 assert.match(dp.gmailQuery(day),new RegExp('after:'+((start/1000)-1)));
-assert.match(dp.gmailQuery(day),new RegExp('before:'+((end+86400000)/1000)));
+assert.match(dp.gmailQuery(day),new RegExp('before:'+((end+30*86400000)/1000)));
 for(const [amount,expected] of [['$ 123.456',123456],['COP 1.234,00',1234],['1000',1000],['0',null],['1.234,50',null],['1,234',null],['-100',null],['$ 1.2',null]])assert.equal(dp.parseCOP(amount),expected,amount);
 const received=dp.parseMessage(fake(),[sender]);
 assert.equal(received.kind,'received');

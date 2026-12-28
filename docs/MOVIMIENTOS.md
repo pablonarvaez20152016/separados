@@ -2,6 +2,10 @@
 
 Se agrega al menú con un icono de mano y monedas. No usa productos, roles, préstamos ni transferencias. No importa ventas anteriores ni crea abonos en Separados.
 
+Sin fecha seleccionada, la tabla muestra juntos los registros de todas las fechas con cierre guardado; no incluye días todavía sin cerrar. Elegir una fecha muestra sus movimientos, con o sin cierre. Los digitales se agrupan por día y cada detalle puede expandirse independientemente. La suma y los filtros se aplican al conjunto mostrado. El botón Cierre de caja abre hoy cuando la fecha está vacía; con una fecha elegida abre ese día. El formulario conserva una fecha de registro informativa independiente del filtro. Guardar un movimiento sin filtrar fecha mantiene la vista de todos los cierres; el nuevo movimiento se verá al consultar su fecha o cerrar ese día. Esta vista sustituye la selección automática de hoy al entrar al módulo.
+
+Los pagos Bold reconocidos se integran en el mismo grupo de ventas digitales. Se conservan el proveedor y la clave de transacción para distinguirlos de Nequi y evitar duplicados entre originales y reenvíos. El medio se presenta como Digital; los detalles y la verificación manual indican la plataforma. No se crea otra cuenta financiera ni se infiere acreditación bancaria. Consultar `PAGOS_DIGITALES_GMAIL.md` para autorizar remitentes Bold y de reenvío.
+
 - Cada venta agrega un importe que incluye efectivo y digital. Ejemplo: 200.000 + 150.000 = 350.000. Si el digital verificado es 80.000, el efectivo de ventas es 270.000, no 350.000.
 - En Pagos digitales, consultar la fecha, verificar los ingresos en Nequi y pulsar **Usar verificados en Movimientos**. Guarda un resumen por día; una actualización lo reemplaza. No se actualiza automáticamente al cambiar verificaciones. Si no hay ingresos digitales, guardar también el resumen de cero para distinguirlo de una fecha pendiente de consultar.
 - El resumen guarda importe, fecha, cuenta Gmail y última consulta. No guarda correos ni tokens. Solo se admite un resumen digital por día; cambiar de cuenta exige confirmar el reemplazo.
@@ -115,3 +119,23 @@ Los pagos de Gmail, los pagos digitales desglosados manualmente y el pendiente d
 El grupo refleja los registros que pasan los filtros actuales. Omitir el grupo omite todos sus integrantes; si solo algunos están omitidos, el selector queda indeterminado y el importe agrupado refleja únicamente los incluidos. El detalle no vuelve a sumarse en entradas, salidas, saldo ni selección de importes. Los registros y cierres persistidos permanecen individuales; agrupar no los modifica. Los filtros o el cambio de día cierran el detalle. El saldo por fila sigue el nuevo orden de presentación agrupado y el neto se conserva.
 
 Verificado: agrupación de digital identificado y pendiente del cierre, apertura y cierre con registros individuales, totales estables sin duplicación, omisión parcial y ausencia de cambios en el estado financiero. Sintaxis y suites existentes correctas. Pendiente comprobación visual y teclado real. Sin despliegue.
+
+## Edición del total digital y salidas en el cierre
+
+Doble clic sobre Entrada en la fila agrupada Ventas digitales abre el editor de total. También hay un lápiz accesible con teclado y móvil. El nuevo importe se guarda como total manual por fecha dentro de Movimientos, sin cambiar los importes extraídos de correos ni crear un cierre. Debe ser al menos la suma de pagos digitales identificados. Su diferencia genera el pendiente de desglose existente. Al terminar el cierre, ese total pasa al cierre y se elimina la propuesta manual para evitar prioridades inconsistentes. Cancelar y fallar el guardado preservan el estado anterior.
+
+Gastos del día ahora suma todas las salidas manuales: Gasto / salida y Ajuste de salida, tanto en efectivo como digital. Los saldos ya descontaban ambos tipos; la corrección es en el indicador y no vuelve a restar esas salidas. Se retira Efectivo de ventas del resumen del modal.
+
+Caso sintético de regresión: ventas 1.145.000, digital identificado 360.000, total digital 537.000, gasto 10.000 y ajuste de salida 22.000; gastos 32.000, pendiente digital 177.000 y efectivo esperado 576.000. Verificados doble clic, cancelación, persistencia, límite inferior, actualización del cierre, retirada del campo y fallo de almacenamiento. Sintaxis y suites existentes correctas. Pendiente prueba visual real; sin despliegue.
+
+## Edición rápida en la celda (sustituye el modal de total digital)
+
+El doble clic sobre el importe agrupado, o el lápiz de acciones, activa un input en esa misma celda con el total digital completo seleccionado. Enter valida y guarda; Escape o salir del campo descarta la edición. No se crea un cierre. Un importe inválido o un fallo de almacenamiento mantiene el campo y muestra el error junto a él, sin cambiar los valores guardados. Durante el guardado se impiden envíos repetidos. Los cálculos, el mínimo de pagos identificados y el pendiente de desglose conservan sus reglas. Se elimina el modal de edición digital; el modal de cierre permanece.
+
+Verificados doble clic sin modal, Enter, Escape, pérdida de foco, validación, persistencia, transición al cierre y reversión ante fallo; se conserva el lápiz de edición de fecha. Pendiente comprobación visual real. Sin despliegue.
+
+## Nombre de sesión junto a Salir
+
+Se retira Usuario de la tabla principal de Movimientos y del detalle de digitales. El nombre de quien inició sesión se muestra junto a Salir, se actualiza al ingresar o recuperar acceso y se borra al bloquear. Los nombres largos conservan el texto completo en el atributo title. Se preserva el usuario almacenado de cada movimiento; solo cambia su presentación.
+
+Se ajustan las tablas a diez columnas (detalle: cinco), sus anchos y colspans. Verificados inicio/limpieza de nombre y cantidad de columnas; sintaxis, suites y diff --check correctos. Pendiente revisión visual. Sin despliegue.
