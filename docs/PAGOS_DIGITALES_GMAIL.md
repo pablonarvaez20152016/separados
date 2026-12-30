@@ -1,6 +1,18 @@
 # Pagos digitales: Gmail, Nequi y Bold
 
+## Tabla y consulta de todos los días
+
+Pagos digitales usa una tabla compacta, con los filtros de fecha y búsqueda en los encabezados, al igual que Movimientos. Columnas: fecha de operación (o recepción para mensajes ambiguos), plataforma, pagador/concepto, referencia, valor, estado y acciones con iconos y nombres accesibles. Se conserva el desplazamiento horizontal dentro de la tabla en pantallas pequeñas.
+
+La fecha inicia en el día actual de Colombia. Al borrar la fecha se consultan todos los días sin restricciones de fecha en Gmail. Elegir una fecha conserva la consulta diaria por fecha de operación y el margen de recepción tardía. La actualización automática de 30 segundos continúa exclusivamente al consultar hoy; consultar todos los días requiere actualización manual. El pie suma los pagos detectados visibles, excluyendo descartados y ambiguos; la búsqueda filtra este pie, mientras los indicadores superiores conservan el total de la fecha consultada o de todos los días. El ojo controla también el total del pie.
+
+Los registros guardados de la misma cuenta configurada se muestran aun sin una consulta Gmail completada; se informa cuando solo se muestran datos guardados. No se mezclan cuentas. Los comprobantes consultados sustituyen su copia guardada al coincidir ID o referencia, evitando doble conteo. Los totales antiguos sin desglose aparecen como un resumen sin acciones de correo o verificación. Los traspasos a Movimientos se separan por fecha, incluso en una consulta de todos los días, y no fabrican un movimiento sin fecha.
+
+Validación automatizada: consulta sin límites temporales, agrupación de dos días, deduplicación, total general y filtrado, tabla de siete columnas, datos guardados y separación por cuenta. Pendiente comprobación visual responsiva y OAuth real. Sin publicación ni despliegue de este ajuste.
+
 ## Pantalla de inicio y conexión
+
+Los ojos del saldo de Separados, total del Histórico y Detectado por correo recuerdan de forma independiente si el usuario los dejó visibles u ocultos. La preferencia se conserva en este navegador al navegar, cambiar fechas y recargar, y se aplica al desbloquear la información. Al bloquear se limpia la presentación de importes, sin borrar la elección. Solo se guardan tres booleanos en `separados.visibility.v1`; no se guardan importes, tokens, correos ni contraseñas en esa preferencia. No forma parte de la copia financiera cifrada. Esto sustituye la ocultación automática del indicador al cambiar de módulo o fecha descrita anteriormente.
 
 La aplicación abre siempre en Lista Separados, también después de recuperar acceso. Si existe configuración Gmail, intenta obtener la autorización sin cambiar la pantalla inicial. Si Google bloquea o cancela la ventana, el listado permanece disponible; la conexión se puede completar al abrir Pagos digitales. Al entrar a ese módulo se reutiliza un token vigente o se vuelve a solicitar conexión. No se fuerza la navegación a Gmail para usar los demás módulos. La consulta y la actualización periódica siguen limitadas al módulo de pagos visible. Esto sustituye el bloqueo de navegación descrito en la sección anterior de conexión requerida.
 

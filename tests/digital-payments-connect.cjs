@@ -2,8 +2,8 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
 const source=fs.readFileSync('app.js','utf8');
 const moduleSource=source.slice(source.indexOf('// BEGIN DigitalPayments'),source.indexOf('// END DigitalPayments'));
-function fixture({configured=true,ready=true,messages=[]}={}) {
-  const transfers=[];let failTransfer=false;
+function fixture({configured=true,ready=true,messages=[],visibility,saved=[]}={}) {
+  const transfers=[],activity=[];let failTransfer=false;
   const nodes=new Map(),scripts=[];let authOptions,requests=0,mailQueries=0,isUnlocked=true,wrongProfile=false;
   const element=()=>({value:'',hidden:false,disabled:false,open:false,textContent:'',children:[],append(...items){this.children.push(...items)},replaceChildren(){this.children=[]},remove(){},attributes:{},setAttribute(name,value){this.attributes[name]=value}});
   const get=id=>{if(!nodes.has(id))nodes.set(id,element());return nodes.get(id)};
@@ -12,8 +12,8 @@ function fixture({configured=true,ready=true,messages=[]}={}) {
   if(ready)context.google=google;
   vm.runInContext(moduleSource+'\nthis.dp=DigitalPayments;',context);
   const state=context.dp.normalizeState({config:{account:configured?'store@example.test':'',clientId:configured?'test.apps.googleusercontent.com':''}});
-  const controller=context.dp.createController({getState:()=>state,persist:async next=>Object.assign(state,next),unlocked:()=>isUnlocked,money:String,formatInteger:String,formatTimestamp:String,formatCivilDate:String,syncMovements:async payload=>{if(failTransfer)throw Error('Disk full');transfers.push(JSON.parse(JSON.stringify(payload)));}});
-  return {controller,get,transfers,setFailTransfer:value=>failTransfer=value,context,scripts,google,state,requests:()=>requests,mailQueries:()=>mailQueries,setUnlocked:v=>isUnlocked=v,setWrong:v=>wrongProfile=v,authorize:()=>authOptions.callback({access_token:'synthetic-token',scope:context.dp.SCOPE,expires_in:3600})};
+  const controller=context.dp.createController({getState:()=>state,getSavedPayments:()=>saved,recordActivity:async(action,detail)=>activity.push({action,detail}),persist:async next=>Object.assign(state,next),unlocked:()=>isUnlocked,money:String,formatInteger:String,formatTimestamp:String,formatCivilDate:String,visibility,syncMovements:async payload=>{if(failTransfer)throw Error('Disk full');transfers.push(JSON.parse(JSON.stringify(payload)));}});
+  return {controller,get,transfers,activity,setFailTransfer:value=>failTransfer=value,context,scripts,google,state,requests:()=>requests,mailQueries:()=>mailQueries,setUnlocked:v=>isUnlocked=v,setWrong:v=>wrongProfile=v,authorize:()=>authOptions.callback({access_token:'synthetic-token',scope:context.dp.SCOPE,expires_in:3600})};
 }
 async function run(){
   let f=fixture();assert.equal(f.controller.requiresConnection(),true);f.controller.setActive(true);assert.equal(f.requests(),1);
@@ -56,6 +56,35 @@ async function run(){
   const verifyBold=find(f.get('dpList'),'Verifiqué en Bold');assert.ok(verifyBold);assert.equal(find(f.get('dpList'),'Verifiqué en Nequi'),undefined);
   f.context.confirm=()=>true;await verifyBold.onclick();assert.equal(f.transfers.at(-1).rows[0].verified,true);
   assert.equal(f.state.config.account,'store@example.test');
+  f=fixture({messages:[message('msg1'),message('msg2'),boldMessage]});
+  f.state.config.senders.push('no-responder@bold.co','forwarder@example.test');
+  assert.equal(f.get('dpDate').value,f.context.dp.civilDate());f.get('dpDate').value='';f.controller.setActive(true);await f.authorize();await new Promise(setImmediate);
+  assert.deepEqual(f.transfers.map(t=>t.day).sort(),['2026-12-24','2026-12-27']);
+  f.get('dpToggleDetected').onclick();assert.equal(f.get('dpTableTotal').textContent,'425000');
+  assert.equal(f.get('dpDetected').textContent,'425000');assert.match(f.get('dpTotalLabel').textContent,/todos los días/);
+  assert.equal(f.get('dpList').children.length,2);assert.equal(f.get('dpList').children[0].children.length,7);
+  f.get('dpSearch').value='125000';f.get('dpSearch').oninput();assert.equal(f.get('dpTableTotal').textContent,'125000');assert.equal(f.get('dpDetected').textContent,'425000');
+  f.get('dpDate').value='2026-12-24';f.get('dpDate').onchange();await new Promise(setImmediate);
+  assert.equal(f.get('dpTableTotal').textContent,'125000');assert.equal(f.get('dpList').children.length,1);
+  const saved=[{date:'2026-12-27',account:'store@example.test',amount:300000,rows:[{id:'msg1',amount:300000,payer:'CLIENTE DE PRUEBA',reference:'TEST123',referenceKey:'nequi:TEST123',provider:'nequi'}]},
+    {date:'2026-12-26',account:'other@example.test',amount:999999,rows:[]}];
+  f=fixture({saved,messages:[message('msg1')]});f.get('dpDate').value='2026-12-27';f.controller.setActive(true);f.get('dpToggleDetected').onclick();
+  assert.equal(f.get('dpTableTotal').textContent,'300000');
+  await f.authorize();await new Promise(setImmediate);f.get('dpToggleDetected').onclick();assert.equal(f.get('dpTableTotal').textContent,'300000');assert.equal(f.get('dpList').children.length,1);
+  const storedVisibility=new Map(),visibility={get:key=>storedVisibility.get(key)===true,set:(key,value)=>storedVisibility.set(key,value)};
+  f=fixture({visibility});f.controller.setActive(true);await f.authorize();await new Promise(setImmediate);
+  f.get('dpToggleDetected').onclick();assert.equal(f.get('dpToggleDetected').attributes['aria-pressed'],'true');
+  f.controller.setActive(false);f.controller.setActive(true);assert.equal(f.get('dpToggleDetected').attributes['aria-pressed'],'true');
+  f.get('dpDate').value='2026-12-25';f.get('dpDate').onchange();assert.equal(f.get('dpToggleDetected').attributes['aria-pressed'],'true');
+  f.controller.reset();assert.equal(f.get('dpDetected').textContent,'****');
+  f=fixture({visibility});f.controller.setActive(true);assert.equal(f.get('dpToggleDetected').attributes['aria-pressed'],'true');
+  f.get('dpToggleDetected').onclick();f=fixture({visibility});f.controller.setActive(true);assert.equal(f.get('dpToggleDetected').attributes['aria-pressed'],'false');
+  f=fixture();const fetchBefore=f.context.fetch;
+  f.context.fetch=async url=>url.includes('/messages?')?{ok:false,status:403,json:async()=>({error:{status:'PERMISSION_DENIED',message:'Gmail API disabled synthetic-token',errors:[{reason:'accessNotConfigured',domain:'usageLimits'}],details:[{reason:'SERVICE_DISABLED',metadata:{service:'gmail.googleapis.com'}}]}})}:fetchBefore(url);
+  f.controller.setActive(true);await f.authorize();await new Promise(setImmediate);
+  assert.equal(f.activity.length,1);assert.equal(f.activity[0].action,'Error de consulta Gmail');
+  assert.match(f.activity[0].detail,/HTTP 403/);assert.match(f.activity[0].detail,/SERVICE_DISABLED/);assert.match(f.activity[0].detail,/gmail.googleapis.com/);assert.ok(f.activity[0].detail.includes('Fecha: '+f.context.dp.civilDate()));
+  assert.doesNotMatch(f.activity[0].detail,/synthetic-token|Authorization:/);assert.match(f.get('dpMessage').textContent,/Gmail rechazó/);assert.equal(f.transfers.length,0);
   console.log('Gmail connection OK: configured login requirement, automatic request, no duplicate popup, missing configuration, save settings, delayed GIS, lock cancellation, profile validation and successful connection.');
 }
 run().catch(e=>{console.error(e);process.exitCode=1});

@@ -111,6 +111,7 @@ const Movements = (() => {
   return {types,date,normalize,totals,parse,ledger,closingDigital,previewClosing,mergeDigitalRows,dailyBase,baseConfig,DAILY_BASE};
 })();
 let movementBusy=false;
+let movementDefaultType='sale';
 let movementDescriptionVisible=false;
 let movementDateEditing=false;
 const movementOmitted=new Set();
@@ -169,10 +170,11 @@ function movementValueCell(tr,row,column,value,cls,label) {
   button.setAttribute('aria-label','Seleccionar '+label+': '+money(value)+' \u00b7 '+row.concept);
   button.setAttribute('title','Arrastra con el bot\u00f3n izquierdo para sumar un rango. Ctrl: agregar otro rango.');
   button.onpointerdown=e=>beginMovementDrag(id,e);
-  if(row.groupRows&&column==='entry'){button.ondblclick=e=>{e.preventDefault();e.stopPropagation();openMovementDigitalEditor(row.date);};button.setAttribute('title','Doble clic: editar total digital. Arrastra: seleccionar para sumar.');}
+  const editable=column!=='balance'&&(row.groupRows&&column==='entry'||!row.synthetic&& (['expense','adjustDown'].includes(row.type)?column==='exit':column==='entry')||row.synthetic&&['dailyBase','digitalDaily','closingDigital'].includes(row.type)&&column==='entry');
+  if(editable){button.ondblclick=e=>{e.preventDefault();e.stopPropagation();openMovementValueEditor(id);};button.setAttribute('title',(row.type==='sale'?'Doble clic: editar venta total (incluye digital).':'Doble clic: editar valor.')+' Arrastra: seleccionar para sumar.');}
   button.ondragstart=e=>e.preventDefault();
   button.onclick=e=>{if(e.detail===0||e.pointerType==='touch'||e.pointerType==='pen')selectMovementValue(id,e);};
-  td.append(button);movementValueCells.set(id,{button,value,column,rowIndex:movementValueRowPositions.get(row.key),host:td,day:row.date,digital:!!row.groupRows&&column==='entry'});
+  td.append(button);movementValueCells.set(id,{id,row,button,value,column,rowIndex:movementValueRowPositions.get(row.key),host:td,day:row.date,digital:!!row.groupRows&&column==='entry'});
 }
 function mvNode(tag,text,cls) {const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;}
 function setMovementSaveLabel(label) { $('mvSave').setAttribute('aria-label',label);$('mvSave').setAttribute('title',label); }
@@ -186,7 +188,7 @@ function updateMovementDate() {
 }
 function resetMovementForm() {
   movementDateEditing=false;
-  $('mvForm').reset();setMovementDescription(movementDescriptionVisible);$('mvId').value='';$('mvDate').value=DigitalPayments.civilDate();
+  $('mvForm').reset();$('mvType').value=movementDefaultType;setMovementDescription(movementDescriptionVisible);$('mvId').value='';$('mvDate').value=DigitalPayments.civilDate();
   $('mvFormTitle').textContent='Registrar movimiento';setMovementSaveLabel('Agregar movimiento');$('mvCancel').hidden=true;updateMovementType();updateMovementDate();
 }
 function updateMovementType() {const type=$('mvType').value;$('mvAccountLabel').hidden=['sale','digitalDetail'].includes(type);}
@@ -214,10 +216,16 @@ function cancelMovementDigitalEditor(restore=true) {
 function openMovementDigitalEditor(day=$('mvDay').value) {
   if(!key||movementBusy||!Movements.date(day))return;
   const cell=[...movementValueCells.values()].find(item=>item.day===day&&item.digital);if(!cell)return;
+  openMovementValueEditor(cell.id);
+}
+function openMovementValueEditor(id) {
+  if(!key||movementBusy)return;
+  const cell=movementValueCells.get(id);if(!cell)return;
+  const day=cell.day;
   cancelMovementDigitalEditor();clearMovementSelection();
   const input=mvNode('input',undefined,'mv-inline-digital'),error=mvNode('span',undefined,'mv-inline-digital-error');
-  input.type='text';input.inputMode='numeric';input.value=formatInteger(Movements.closingDigital(movements,day).total);
-  input.setAttribute('aria-label','Total de ventas digitales en pesos. Enter guarda, Escape cancela.');
+  input.type='text';input.inputMode='numeric';input.value=formatInteger(cell.digital?Movements.closingDigital(movements,day).total:cell.row.amount??cell.value);
+  input.setAttribute('aria-label',(cell.row.type==='sale'?'Venta total, incluye digital':cell.row.concept)+', en pesos. Enter guarda, Escape cancela.');
   error.setAttribute('role','alert');
   const editor={day,cell,input,error,saving:false};movementDigitalEditor=editor;
   cell.host.replaceChildren();cell.host.append(input,error);
@@ -230,10 +238,28 @@ function openMovementDigitalEditor(day=$('mvDay').value) {
 }
 async function saveMovementDigitalEditor() {
   const editor=movementDigitalEditor;if(!editor||editor.saving||!key||movementBusy)return;
-  try {const amount=Movements.parse(editor.input.value,true);Movements.previewClosing(movements,editor.day,amount);
+  try {const row=editor.cell.row,amount=Movements.parse(editor.input.value,editor.cell.digital||row.type==='closingDigital');
+    let next;
+    if(editor.cell.digital||row.type==='closingDigital'){
+      const total=row.type==='closingDigital'?Movements.closingDigital(movements,editor.day).recorded+amount:amount;
+      Movements.previewClosing(movements,editor.day,total);
+      next={...movements,digitalTotals:[...(movements.digitalTotals||[]).filter(r=>r.date!==editor.day),{date:editor.day,amount:total}]};
+    }else if(!row.synthetic){
+      if(!movements.entries.some(item=>item.id===row.id))throw Error('El movimiento ya no existe.');
+      next={...movements,entries:movements.entries.map(item=>item.id===row.id?{...item,amount}:item)};
+    }else if(row.type==='dailyBase'){
+      next={...movements,entries:[...movements.entries,{id:crypto.randomUUID(),date:editor.day,type:'initial',account:'cash',amount,description:'Base de caja',user:typeof seller==='string'?seller:''}]};
+    }else if(row.type==='digitalDaily'){
+      next={...movements,digital:movements.digital.map(snapshot=>{
+        if(snapshot.date!==editor.day)return snapshot;
+        if(!snapshot.rows)return {...snapshot,amount};
+        const rows=snapshot.rows.map(item=>row.key==='digital:'+editor.day+':'+item.id?{...item,amount}:item);
+        return {...snapshot,rows,amount:rows.reduce((sum,item)=>sum+item.amount,0)};
+      })};
+    }else throw Error('Este valor se calcula automáticamente.');
     editor.saving=true;editor.input.disabled=true;editor.error.textContent='';editor.input.setAttribute('aria-invalid','false');
-    await persistMovements({...movements,digitalTotals:[...(movements.digitalTotals||[]).filter(r=>r.date!==editor.day),{date:editor.day,amount}]});
-    if(movementDigitalEditor===editor){movementDigitalEditor=null;renderMovements();[...movementValueCells.values()].find(item=>item.digital&&item.day===editor.day)?.button.focus();}
+    await persistMovements(next);
+    if(movementDigitalEditor===editor){movementDigitalEditor=null;renderMovements();movementValueCells.get(editor.cell.id)?.button.focus();}
   }catch(error){if(movementDigitalEditor===editor){editor.error.textContent=error.message||'No se pudo guardar.';editor.input.setAttribute('aria-invalid','true');}}
   finally{editor.saving=false;editor.input.disabled=false;}
 }
@@ -264,9 +290,6 @@ function renderMovements() {
   if(!$('mvDate').value) resetMovementForm();
   const day=$('mvDay').value;if(day&&!Movements.date(day))return;
   updateMovementDate();
-  const b=Movements.totals(movements,day||DigitalPayments.civilDate(),true);
-  function cards(id,items) {const target=$(id);target.replaceChildren();for(const [label,value] of items){const box=mvNode('div');box.append(mvNode('span',label),mvNode('strong',money(value)));target.append(box);}}
-  cards('mvBalances',[['Efectivo esperado',b.cash],['Digital esperado',b.digital],['Total disponible esperado',b.total]]);
   renderMovementTable(day);
 
 }
@@ -278,6 +301,7 @@ function renderMovementSettings() {
   $('mvBaseMessage').textContent='';
 }
 function initializeMovements() {
+  $('mvDay').value=DigitalPayments.civilDate();
   $('mvEditDate').onclick=()=>{if(!key||movementBusy)return;movementDateEditing=true;updateMovementDate();$('mvDate').focus();};
   document.addEventListener('pointerdown',event=>{
     if(!movementValueSelection.size || event.button!==0)return;
@@ -315,7 +339,7 @@ function initializeMovements() {
       const id=$('mvId').value||crypto.randomUUID(), row={id,date,type,account,amount:Movements.parse($('mvAmount').value),description:$('mvDescription').value.trim(),user:movements.entries.find(r=>r.id===id)?.user||(typeof seller==='string'?seller:'')};
       const entries=[...movements.entries.filter(r=>r.id!==id),row];
       if(!Number.isSafeInteger(entries.reduce((n,r)=>n+r.amount,0)))throw Error('El acumulado supera el límite permitido.');
-      await persistMovements({...movements,entries});$('mvDay').value=allClosings?'':date;resetMovementForm();$('mvDate').value=date;renderMovements();$('mvMessage').textContent='';
+      await persistMovements({...movements,entries});movementDefaultType='expense';$('mvDay').value=allClosings?'':date;resetMovementForm();$('mvDate').value=date;renderMovements();$('mvMessage').textContent='';
     }catch(err){$('mvMessage').textContent=err.message||'No se pudo guardar.';}
   };
   $('mvCloseForm').onsubmit=async e=>{
@@ -370,7 +394,8 @@ function movementDigitalDetails(group,day) {
   const body=mvNode('tbody');table.append(body);
   for(const r of group.groupRows){const row=mvNode('tr',undefined,movementOmitted.has(r.key)?'mv-omitted':'');
     const concept=mvNode('td',r.concept);if(r.note)concept.append(mvNode('span',r.note,'dp-meta'));row.append(concept);
-    row.append(mvNode('td',r.type==='closingDigital'?'Pendiente de desglose':r.type==='digitalDetail'?'Digital desglosado':'Pago digital'),mvNode('td',money(r.entry-r.exit),'mv-money'));
+    row.append(mvNode('td',r.type==='closingDigital'?'Pendiente de desglose':r.type==='digitalDetail'?'Digital desglosado':'Pago digital'));
+    movementValueRowPositions.set(r.key,movementValueRowPositions.get(group.key));movementValueCell(row,r,'entry',r.entry-r.exit,'','valor digital');
     const omit=mvNode('td'),label=mvNode('label',undefined,'mv-omit-label'),check=mvNode('input');check.type='checkbox';check.checked=movementOmitted.has(r.key);check.setAttribute('aria-label','Omitir '+r.concept);check.onchange=()=>{if(check.checked)movementOmitted.add(r.key);else movementOmitted.delete(r.key);renderMovementTable(day);};label.append(check);omit.append(label);row.append(omit);
     const actions=mvNode('td'),buttons=mvNode('div',undefined,'mv-action-group');actions.append(buttons);row.append(actions);
     if(!r.synthetic)buttons.append(movementActionIcon('Editar '+r.concept,'edit',()=>editMovement(r)),movementActionIcon('Eliminar '+r.concept,'delete',()=>deleteMovement(r)));
@@ -406,7 +431,7 @@ function renderMovementTable(day) {
     if(r.groupRows){const toggle=mvNode('button',(digitalExpanded?'\u2212 ':'+ ')+r.concept,'mv-digital-toggle');toggle.type='button';toggle.setAttribute('aria-expanded',String(digitalExpanded));if(digitalExpanded)toggle.setAttribute('aria-controls',day?'mvDigitalDetails':'mvDigitalDetails-'+r.date);toggle.onclick=()=>toggleMovementDigitals(r.date);movementDigitalToggles.set(r.date,toggle);concept.append(toggle);tr.className+=' mv-digital-group';tr.onclick=e=>{if(!e.target?.closest?.('button,input,a,label'))toggleMovementDigitals(r.date);};}
     if(r.note)concept.append(mvNode('span',r.type==='sale'?'Total: '+money(r.amount)+' · Digital: '+money(r.amount-r.entry):r.note,'dp-meta'));
     cell(tr,typeLabels[r.type]);cell(tr,r.account==='cash'?'Caja / efectivo':'Digital');cell(tr,r.category);
-    movementValueCell(tr,r,'entry',r.entry||r.type==='digitalDaily'||r.groupRows?r.entry:null,'mv-in','entrada');
+    movementValueCell(tr,r,'entry',r.entry||r.type==='sale'||r.type==='digitalDaily'||r.groupRows?r.entry:null,'mv-in','entrada');
     movementValueCell(tr,r,'exit',r.exit||null,'mv-out','salida');
     movementValueCell(tr,r,'balance',r.balance,'','saldo acumulado');
     const omitCell=cell(tr);const label=mvNode('label',undefined,'mv-omit-label');const checkbox=mvNode('input');checkbox.type='checkbox';checkbox.checked=r.groupRows?r.groupOmitted:movementOmitted.has(r.key);if(r.groupRows)checkbox.indeterminate=!r.groupOmitted&&r.groupRows.some(x=>movementOmitted.has(x.key));checkbox.setAttribute('aria-label','Omitir temporalmente '+r.concept+' del '+formatCivilDate(r.date));checkbox.onchange=()=>{for(const member of r.groupRows||[r]){if(checkbox.checked)movementOmitted.add(member.key);else movementOmitted.delete(member.key);}renderMovementTable(day);};label.append(checkbox);omitCell.append(label);

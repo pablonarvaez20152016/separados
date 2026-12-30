@@ -85,6 +85,10 @@ async function run() {
   requests.parseMessage=msg=>dp.parseMessage(msg,[sender]);
   const cache=await dp.listMessages(day,requests);
   assert.equal(cache.size,3); assert.equal(cache.get('msg3'),null);assert.equal(cache.get('msg2').transactionAt,start);
+  assert.doesNotMatch(dp.gmailQuery(''),/after:|before:/);
+  const allDays=await dp.listMessages('',requests);
+  assert.equal(allDays.get('msg3').kind,'received');
+  assert.equal(dp.summarise(dp.deduplicate([...allDays.values()].filter(Boolean)),dp.normalizeState()).detected,123456);
   const downloadsBefore=calls.filter(x=>x.includes('format=full')).length;
   await dp.listMessages(day,requests,cache);
   assert.equal(calls.filter(x=>x.includes('format=full')).length,downloadsBefore);

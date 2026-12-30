@@ -96,6 +96,7 @@ async function run(){
   vm.runInContext("movements.baseRules=[{date:'2026-01-01',enabled:true,amount:200000}]",context);
 
   vm.runInContext('initializeMovements()',context);
+  assert.equal(context.$('mvDay').value,'2026-12-27');
   const appSource=fs.readFileSync('app.js','utf8');
   vm.runInContext(appSource.slice(appSource.indexOf('function updateSessionSeller()'),appSource.indexOf('function activityItem(')),context);
   context.seller='VENDEDOR DE PRUEBA';context.updateSessionSeller();assert.equal(context.$('sessionSeller').textContent,'VENDEDOR DE PRUEBA');assert.equal(context.$('sessionActions').hidden,false);
@@ -105,15 +106,18 @@ async function run(){
   context.document.querySelectorAll=()=>views;
   context.mobileNavigation={matches:false};context.window={scrollTo(){}};
   let loginConnectionRequests=0;
-  context.digitalController={setActive(){},requiresConnection:()=>false,connectAfterLogin(){loginConnectionRequests++}};context.viewButtons=[{dataset:{view:'movementsView'},setAttribute(){},removeAttribute(){}}];
+  context.digitalController={setActive(){},requiresConnection:()=>false,connectAfterLogin(){loginConnectionRequests++}};context.viewButtons=[{dataset:{view:'movementsView'},getAttribute:()=> 'Movimientos',setAttribute(){},removeAttribute(){}}];
+  context.viewButtons={0:context.viewButtons[0],length:1,forEach:Array.prototype.forEach};
   vm.runInContext(appSource.slice(appSource.indexOf('function showView(id)'),appSource.indexOf("$('sidebarImport').onclick")),context);
   vm.runInContext(appSource.slice(appSource.indexOf('function startApplicationView()'),appSource.indexOf('function showView(id)')),context);
   context.startApplicationView();assert.equal(context.$('reservationsView').hidden,false);assert.equal(context.$('digitalPaymentsView').hidden,true);assert.equal(loginConnectionRequests,1);
   context.viewButtons[0].onclick();
+  assert.equal(context.$('mobileViewTitle').textContent,'Movimientos');
   assert.equal(context.$('movementsView').hidden,false);
   assert.equal(context.$('mvDate').hidden,true);assert.equal(context.$('mvDateDisplay').hidden,false);
   context.$('mvEditDate').onclick();assert.equal(context.$('mvDate').hidden,false);assert.equal(context.$('mvDate').readOnly,false);assert.equal(context.$('mvDate').required,true);assert.equal(context.$('mvDateDisplay').hidden,true);
   context.resetMovementForm();assert.equal(context.$('mvDate').hidden,true);assert.equal(context.$('mvDateDisplay').hidden,false);
+  assert.equal(context.$('mvType').value,'sale');
 
   assert.equal(context.$('digitalPaymentsView').hidden,true);
   assert.equal(context.$('mvList').children.length,1);
@@ -125,6 +129,8 @@ async function run(){
   set('Date','2026-12-27');set('Type','sale');set('Amount','200.000');set('Description','Venta prueba');
   await context.$('mvForm').onsubmit({preventDefault(){}});
   assert.equal(vm.runInContext('movements.entries.length',context),1);
+  assert.equal(context.$('mvType').value,'expense');
+  context.$('mvCancel').onclick();assert.equal(context.$('mvType').value,'expense');
   assert.equal(context.$('mvOpenClosing').disabled,false);
   const id=vm.runInContext('movements.entries[0].id',context);
   set('Id',id);set('Date','2026-12-27');set('Type','sale');set('Amount','350000');
@@ -253,6 +259,15 @@ async function run(){
   context.$('mvOpenClosing').onclick();assert.equal(context.$('mvCloseDate').textContent,'2026-12-27');context.$('mvClosing').close();
   set('Day','2026-12-27');context.$('mvDay').onchange();assert.equal(context.$('mvList').children.length,1);assert.match(context.$('mvTableTotals').textContent,/Neto: 300000/);
   set('Day','');context.$('mvDay').onchange();assert.equal(context.$('mvList').children.length,4);
-  console.log('Movimientos OK: inicio en Separados, cierres juntos sin fecha, agrupación por día, conciliación, selección, edición y reversión ante fallo.');
+  context.quickEditFixture=M.normalize({entries:[{id:'saleQuick',date:'2026-12-27',type:'sale',account:'cash',amount:300000},{id:'expenseQuick',date:'2026-12-27',type:'expense',account:'cash',amount:32000}],digital:[{date:'2026-12-27',amount:100000}]});
+  vm.runInContext('movements=quickEditFixture;movementOmitted.clear()',context);set('Day','2026-12-27');set('FilterType','');set('FilterAccount','');set('FilterCategory','');set('Search','');context.renderMovements();
+  const doubleClickCell=id=>{context.quickCellId=id;vm.runInContext('movementValueCells.get(quickCellId).button.ondblclick({preventDefault(){},stopPropagation(){}})',context);};
+  doubleClickCell('entry:saleQuick:entry');assert.equal(currentEditor().input.value,'300000');currentEditor().input.value='400000';await currentEditor().input.onkeydown(keyEvent('Enter'));
+  assert.equal(currentEditor(),null);assert.equal(vm.runInContext("movements.entries.find(r=>r.id==='saleQuick').amount",context),400000);assert.equal(vm.runInContext("Movements.totals(movements,'2026-12-27').cash",context),268000);
+  doubleClickCell('entry:expenseQuick:exit');currentEditor().input.value='42000';await currentEditor().input.onkeydown(keyEvent('Enter'));assert.equal(vm.runInContext("Movements.totals(movements,'2026-12-27').expenses",context),42000);
+  doubleClickCell('entry:expenseQuick:exit');currentEditor().input.value='0';await currentEditor().input.onkeydown(keyEvent('Enter'));assert.ok(currentEditor().error.textContent);context.cancelMovementDigitalEditor();
+  doubleClickCell('entry:saleQuick:entry');currentEditor().input.value='500000';await currentEditor().input.onkeydown(keyEvent('Escape'));assert.equal(vm.runInContext("movements.entries.find(r=>r.id==='saleQuick').amount",context),400000);
+  context.save=async()=>{throw Error('Disk full')};doubleClickCell('entry:expenseQuick:exit');currentEditor().input.value='55000';await currentEditor().input.onkeydown(keyEvent('Enter'));assert.ok(currentEditor().error.textContent);assert.equal(vm.runInContext("movements.entries.find(r=>r.id==='expenseQuick').amount",context),42000);context.cancelMovementDigitalEditor();
+  console.log('Movimientos OK: inicio en Separados, cierres juntos sin fecha, agrupación por día, conciliación, selección, edición rápida de ventas/salidas y reversión ante fallo.');
 }
 run().catch(e=>{console.error(e);process.exitCode=1});
