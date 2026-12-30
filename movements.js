@@ -30,7 +30,7 @@ const Movements = (() => {
     return rows;
   }
   function normalize(value={}) {
-    return {digitalTotals:(Array.isArray(value?.digitalTotals)?value.digitalTotals:[]).filter(r=>r&&date(r.date)&&amount(r.amount)).map(r=>({date:r.date,amount:r.amount})),baseRules:(Array.isArray(value?.baseRules)?value.baseRules:[]).filter(r=>r&&date(r.date)&&typeof r.enabled==='boolean'&&amount(r.amount)).map(r=>({date:r.date,enabled:r.enabled,amount:r.amount})),entries:(Array.isArray(value?.entries)?value.entries:[]).filter(r=>r && typeof r.id==='string' && date(r.date) && Object.hasOwn(types,r.type) && ['cash','digital'].includes(r.account) && amount(r.amount) && r.amount>0).map(r=>({id:r.id,date:r.date,type:r.type,account:r.account,amount:r.amount,description:String(r.description||'').slice(0,200),user:String(r.user||'').slice(0,80)})),
+    return {rowOrder:[...new Set((Array.isArray(value?.rowOrder)?value.rowOrder:[]).filter(key=>typeof key==='string'&&key.length>0&&key.length<=300))],digitalTotals:(Array.isArray(value?.digitalTotals)?value.digitalTotals:[]).filter(r=>r&&date(r.date)&&amount(r.amount)).map(r=>({date:r.date,amount:r.amount})),baseRules:(Array.isArray(value?.baseRules)?value.baseRules:[]).filter(r=>r&&date(r.date)&&typeof r.enabled==='boolean'&&amount(r.amount)).map(r=>({date:r.date,enabled:r.enabled,amount:r.amount})),entries:(Array.isArray(value?.entries)?value.entries:[]).filter(r=>r && typeof r.id==='string' && date(r.date) && Object.hasOwn(types,r.type) && ['cash','digital'].includes(r.account) && amount(r.amount) && r.amount>0).map(r=>({id:r.id,date:r.date,type:r.type,account:r.account,amount:r.amount,description:String(r.description||'').slice(0,200),user:String(r.user||'').slice(0,80)})),
       digital:(Array.isArray(value?.digital)?value.digital:[]).filter(r=>r && date(r.date) && amount(r.amount)).map(r=>({date:r.date,amount:Array.isArray(r.rows)?normalizeDigitalRows(r.rows).reduce((n,row)=>n+row.amount,0):r.amount,account:String(r.account||''),updated:String(r.updated||''),user:String(r.user||'').slice(0,80),...(Array.isArray(r.rows)?{rows:normalizeDigitalRows(r.rows)}:{})})),
       closings:(Array.isArray(value?.closings)?value.closings:[]).filter(r=>r && date(r.date) && amount(r.counted)).map(r=>({date:r.date,counted:r.counted,...(amount(r.digitalTotal)?{digitalTotal:r.digitalTotal}:{}),baseAmount:amount(r.baseAmount)?r.baseAmount:0,user:String(r.user||'').slice(0,80)}))};
   }
@@ -118,6 +118,39 @@ const movementOmitted=new Set();
 const movementValueSelection=new Map(),movementValueCells=new Map();
 let movementSelectionContext='',movementSelectionAnchor='';
 let movementDrag=null;
+let movementRowDrag=null,movementRowScrollFrame=null;
+let movementRenderedRows=[];
+const movementRowHandles=new Map();
+function stopMovementRowDrag() {
+  if(movementRowScrollFrame!==null)globalThis.cancelAnimationFrame?.(movementRowScrollFrame);
+  movementRowScrollFrame=null;movementRowDrag=null;
+  document.querySelectorAll?.('#mvList .mv-drop-before,#mvList .mv-drop-after,#mvList .mv-row-dragging').forEach(row=>row.classList?.remove('mv-drop-before','mv-drop-after','mv-row-dragging'));
+}
+function scrollMovementRowDrag(event) {
+  if(!movementRowDrag)return;
+  movementRowDrag.scroll=event.clientY<80?-10:event.clientY>window.innerHeight-80?10:0;
+}
+function startMovementRowDrag(row,event) {
+  if(!key||movementBusy){event.preventDefault();return;}
+  cancelMovementDigitalEditor();finishMovementDrag();clearMovementSelection();stopMovementRowDrag();
+  movementRowDrag={key:row.key,scroll:0};
+  if(event.dataTransfer){event.dataTransfer.effectAllowed='move';event.dataTransfer.setData('text/plain',row.key);}
+  const tick=()=>{if(!movementRowDrag)return;if(movementRowDrag.scroll)window.scrollBy(0,movementRowDrag.scroll);movementRowScrollFrame=globalThis.requestAnimationFrame?.(tick)??null;};
+  movementRowScrollFrame=globalThis.requestAnimationFrame?.(tick)??null;
+}
+async function moveMovementRow(source,target,after=false) {
+  if(!key||movementBusy||source===target)return;
+  const visible=movementRenderedRows.map(row=>row.key);
+  if(!visible.includes(source)||!visible.includes(target))return;
+  const reordered=visible.filter(key=>key!==source),targetIndex=reordered.indexOf(target);
+  reordered.splice(targetIndex+(after?1:0),0,source);
+  if(reordered.every((key,index)=>key===visible[index]))return;
+  const visibleSet=new Set(visible),base=[...(movements.rowOrder||[])];
+  for(const key of visible)if(!base.includes(key))base.push(key);
+  let index=0;const rowOrder=base.map(key=>visibleSet.has(key)?reordered[index++]:key);
+  try{await persistMovements({...movements,rowOrder});$('mvMessage').textContent='';renderMovements();}
+  catch{$('mvMessage').textContent='No se pudo guardar el orden de las filas. Inténtalo de nuevo.';}
+}
 const movementDigitalExpandedDays=new Set(),movementDigitalToggles=new Map();
 const movementValueRowPositions=new Map();
 const movementValueColumnPositions={entry:0,exit:1,balance:2};
@@ -302,6 +335,11 @@ function renderMovementSettings() {
 }
 function initializeMovements() {
   $('mvDay').value=DigitalPayments.civilDate();
+  document.addEventListener('dragover',scrollMovementRowDrag);
+  document.addEventListener('dragend',stopMovementRowDrag);
+  document.addEventListener('drop',stopMovementRowDrag);
+  document.addEventListener('keydown',event=>{if(event.key==='Escape')stopMovementRowDrag();});
+  globalThis.addEventListener?.('blur',stopMovementRowDrag);
   $('mvEditDate').onclick=()=>{if(!key||movementBusy)return;movementDateEditing=true;updateMovementDate();$('mvDate').focus();};
   document.addEventListener('pointerdown',event=>{
     if(!movementValueSelection.size || event.button!==0)return;
@@ -331,7 +369,7 @@ function initializeMovements() {
   $('mvType').onchange=updateMovementType;$('mvCancel').onclick=resetMovementForm;
   $('mvDay').onchange=()=>{if($('mvDay').value&&!Movements.date($('mvDay').value))return;renderMovements();if(!$('mvId').value){$('mvDate').value=$('mvDay').value||DigitalPayments.civilDate();updateMovementDate();}};
   $('mvSearch').oninput=()=>renderMovementTable($('mvDay').value);
-  for(const id of ['mvFilterType','mvFilterAccount','mvFilterCategory','mvOrder']) $(id).onchange=()=>renderMovementTable($('mvDay').value);
+  for(const id of ['mvFilterType','mvFilterAccount','mvFilterCategory']) $(id).onchange=()=>renderMovementTable($('mvDay').value);
   $('mvClearOmitted').onclick=()=>{movementOmitted.clear();renderMovementTable($('mvDay').value);};$('mvCounted').oninput=movementDifference;
   $('mvForm').onsubmit=async e=>{e.preventDefault();if(!key||movementBusy)return;
     try {const allClosings=!$('mvDay').value,type=$('mvType').value,date=$('mvDate').value,account=type==='digitalDetail'?'digital':type==='sale'?'cash':$('mvAccount').value;
@@ -406,6 +444,8 @@ function movementDigitalDetails(group,day) {
   td.append(table);return tr;
 }
 function renderMovementTable(day) {
+  stopMovementRowDrag();
+  movementRowHandles.clear();
   cancelMovementDigitalEditor(false);
   finishMovementDrag();movementValueRowPositions.clear();
   const selectionContext=JSON.stringify([day,$('mvSearch').value,$('mvFilterType').value,$('mvFilterAccount').value,$('mvFilterCategory').value]);
@@ -420,7 +460,10 @@ function renderMovementTable(day) {
   const rows=groupMovementDigitals(filteredRows);movementDigitalToggles.clear();
   let balance=0,entry=0,exit=0;
   const calculated=rows.map(r=>{if(!(r.groupRows?r.groupOmitted:movementOmitted.has(r.key))){entry+=r.entry;exit+=r.exit;balance+=r.entry-r.exit;}return {...r,balance};});
-  if($('mvOrder').value!=='asc')calculated.reverse();
+  calculated.reverse();
+  const ranks=new Map((movements.rowOrder||[]).map((key,index)=>[key,index]));
+  calculated.sort((a,b)=>(ranks.get(a.key)??-1)-(ranks.get(b.key)??-1));
+  movementRenderedRows=calculated;
   calculated.forEach((row,index)=>movementValueRowPositions.set(row.key,index));
   const list=$('mvList');list.replaceChildren();
   function cell(tr,text,cls){const td=mvNode('td',text,cls);tr.append(td);return td;}
@@ -437,6 +480,15 @@ function renderMovementTable(day) {
     const omitCell=cell(tr);const label=mvNode('label',undefined,'mv-omit-label');const checkbox=mvNode('input');checkbox.type='checkbox';checkbox.checked=r.groupRows?r.groupOmitted:movementOmitted.has(r.key);if(r.groupRows)checkbox.indeterminate=!r.groupOmitted&&r.groupRows.some(x=>movementOmitted.has(x.key));checkbox.setAttribute('aria-label','Omitir temporalmente '+r.concept+' del '+formatCivilDate(r.date));checkbox.onchange=()=>{for(const member of r.groupRows||[r]){if(checkbox.checked)movementOmitted.add(member.key);else movementOmitted.delete(member.key);}renderMovementTable(day);};label.append(checkbox);omitCell.append(label);
     const actions=cell(tr,undefined,'mv-actions');
     const actionGroup=mvNode('div',undefined,'mv-action-group');actions.append(actionGroup);
+    const handle=mvNode('button','⠿','secondary mv-row-handle');handle.type='button';handle.draggable=true;handle.disabled=movementBusy;
+    const dragLabel='Mover '+r.concept+'. Arrastra para subir o bajar; Alt y flechas para mover con teclado.';
+    handle.setAttribute('aria-label',dragLabel);handle.title=dragLabel;
+    handle.ondragstart=event=>{startMovementRowDrag(r,event);if(movementRowDrag)tr.classList?.add('mv-row-dragging');};handle.ondragend=stopMovementRowDrag;
+    handle.onkeydown=async event=>{if(!event.altKey||!['ArrowUp','ArrowDown'].includes(event.key))return;event.preventDefault();const index=movementRenderedRows.findIndex(row=>row.key===r.key),target=movementRenderedRows[index+(event.key==='ArrowUp'?-1:1)];if(target){await moveMovementRow(r.key,target.key,event.key==='ArrowDown');movementRowHandles.get(r.key)?.focus();}};
+    movementRowHandles.set(r.key,handle);actionGroup.append(handle);
+    tr.ondragover=event=>{if(!movementRowDrag||movementRowDrag.key===r.key)return;event.preventDefault();event.dataTransfer&&(event.dataTransfer.dropEffect='move');scrollMovementRowDrag(event);const after=event.clientY>tr.getBoundingClientRect().top+tr.getBoundingClientRect().height/2;tr.classList?.toggle('mv-drop-before',!after);tr.classList?.toggle('mv-drop-after',after);};
+    tr.ondragleave=()=>tr.classList?.remove('mv-drop-before','mv-drop-after');
+    tr.ondrop=async event=>{if(!movementRowDrag)return;event.preventDefault();const source=movementRowDrag.key,after=event.clientY>tr.getBoundingClientRect().top+tr.getBoundingClientRect().height/2;stopMovementRowDrag();await moveMovementRow(source,r.key,after);};
     if(r.groupRows)actionGroup.append(movementActionIcon('Editar total digital','edit',()=>openMovementDigitalEditor(r.date)),movementActionIcon(digitalExpanded?'Ocultar registros digitales':'Mostrar registros digitales','mail',()=>toggleMovementDigitals(r.date)));
     else if(!r.synthetic) actionGroup.append(movementActionIcon('Editar '+r.concept,'edit',()=>editMovement(r)),movementActionIcon('Eliminar '+r.concept,'delete',()=>deleteMovement(r)));
     else if(r.type==='dailyBase') actionGroup.append(movementActionIcon('Base autom\u00e1tica','automatic'));

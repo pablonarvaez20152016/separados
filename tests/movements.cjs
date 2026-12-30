@@ -268,6 +268,26 @@ async function run(){
   doubleClickCell('entry:expenseQuick:exit');currentEditor().input.value='0';await currentEditor().input.onkeydown(keyEvent('Enter'));assert.ok(currentEditor().error.textContent);context.cancelMovementDigitalEditor();
   doubleClickCell('entry:saleQuick:entry');currentEditor().input.value='500000';await currentEditor().input.onkeydown(keyEvent('Escape'));assert.equal(vm.runInContext("movements.entries.find(r=>r.id==='saleQuick').amount",context),400000);
   context.save=async()=>{throw Error('Disk full')};doubleClickCell('entry:expenseQuick:exit');currentEditor().input.value='55000';await currentEditor().input.onkeydown(keyEvent('Enter'));assert.ok(currentEditor().error.textContent);assert.equal(vm.runInContext("movements.entries.find(r=>r.id==='expenseQuick').amount",context),42000);context.cancelMovementDigitalEditor();
-  console.log('Movimientos OK: inicio en Separados, cierres juntos sin fecha, agrupación por día, conciliación, selección, edición rápida de ventas/salidas y reversión ante fallo.');
+  assert.equal(html.includes('id="mvOrder"'),false);
+  context.reorderFixture=M.normalize({entries:[{id:'a',date:'2026-12-27',type:'sale',account:'cash',amount:100000},{id:'b',date:'2026-12-27',type:'expense',account:'cash',amount:20000},{id:'c',date:'2026-12-27',type:'income',account:'digital',amount:50000}]});
+  context.save=async()=>{};vm.runInContext('movements=reorderFixture',context);context.renderMovements();
+  const renderedKeys=()=>JSON.parse(vm.runInContext('JSON.stringify(movementRenderedRows.map(row=>row.key))',context));
+  const totalsBeforeReorder=vm.runInContext("JSON.stringify(Movements.totals(movements,'2026-12-27'))",context);
+  assert.deepEqual(renderedKeys(),['entry:c','entry:b','entry:a']);
+  const firstRow=context.$('mvList').children[0],lastRow=context.$('mvList').children[2];
+  const dragEvent={preventDefault(){},dataTransfer:{setData(type,value){assert.equal(type,'text/plain');assert.equal(value,'entry:c')}}};
+  let scrollFrame,scrolled=0;context.requestAnimationFrame=fn=>{scrollFrame=fn;return 1};context.cancelAnimationFrame=()=>{};context.window.innerHeight=800;context.window.scrollBy=(x,y)=>scrolled+=y;
+  vm.runInContext("movementRowHandles.get('entry:c')",context).ondragstart(dragEvent);
+  context.document.listeners.dragover({clientY:799});scrollFrame();assert.equal(scrolled,10);
+  lastRow.getBoundingClientRect=()=>({top:200,height:40});await lastRow.ondrop({clientY:239,preventDefault(){}});
+  assert.equal(vm.runInContext('movementRowDrag',context),null);assert.deepEqual(renderedKeys(),['entry:b','entry:a','entry:c']);
+  assert.equal(vm.runInContext("JSON.stringify(Movements.totals(movements,'2026-12-27'))",context),totalsBeforeReorder);
+  vm.runInContext('movements=Movements.normalize(JSON.parse(JSON.stringify(movements)))',context);context.renderMovements();assert.deepEqual(renderedKeys(),['entry:b','entry:a','entry:c']);
+  set('FilterAccount','cash');context.renderMovements();assert.deepEqual(renderedKeys(),['entry:b','entry:a']);
+  await vm.runInContext("movementRowHandles.get('entry:a')",context).onkeydown({altKey:true,key:'ArrowUp',preventDefault(){}});
+  assert.deepEqual(renderedKeys(),['entry:a','entry:b']);set('FilterAccount','');context.renderMovements();assert.deepEqual(renderedKeys(),['entry:a','entry:b','entry:c']);
+  context.save=async()=>{throw Error('Disk full')};await context.moveMovementRow('entry:c','entry:a');assert.deepEqual(renderedKeys(),['entry:a','entry:b','entry:c']);assert.match(context.$('mvMessage').textContent,/No se pudo guardar el orden/);
+  assert.deepEqual(JSON.parse(vm.runInContext('JSON.stringify(movements.rowOrder)',context)),['entry:a','entry:b','entry:c']);
+  console.log('Movimientos OK: navegación, conciliación, edición, arrastre de filas, desplazamiento, teclado, orden persistido con filtros y reversión ante fallo.');
 }
 run().catch(e=>{console.error(e);process.exitCode=1});

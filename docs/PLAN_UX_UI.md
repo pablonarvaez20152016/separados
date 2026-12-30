@@ -7,6 +7,7 @@ Referencia: ESTANDAR_UX_UI.md. Aplicar a interfaces nuevas y componentes modific
 - Menú: Lista Separados, Crear separado, Histórico y después Movimientos, Pagos digitales, Contactos y Configuraciones.
 - Inicio de sesión y recuperación abren siempre Lista Separados. Gmail puede solicitar autorización sin cambiar la vista; no bloquea la navegación.
 - En Movimientos la fecha vacía reúne los días con cierre guardado; elegir una fecha consulta ese día. Los detalles digitales se mantienen separados por fecha.
+- Movimientos inicia en hoy y permite ordenar las filas mediante el asa de arrastre de Acciones, con desplazamiento en los bordes y alternativa Alt + flechas. El orden se persiste cifrado sin alterar los cálculos. Se conserva la selección de importes para sumar; el selector de orden fue retirado. Verificación automatizada completada, revisión visual pendiente.
 - Verificados orden del menú, ruta inicial, autorización sin vista de Gmail, ausencia de redirección forzada, cierres múltiples, filtros por fecha y detalles independientes. Pendiente recorrido visual real, dispositivos y zoom.
 
 ## Primera etapa implementada

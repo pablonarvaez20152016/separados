@@ -884,6 +884,7 @@ function locked() {
   for(const id of ['mvFilterType','mvFilterAccount','mvFilterCategory','mvTableTotals']) $(id).value='';
   $('mvTableTotals').textContent=''; $('mvClearOmitted').hidden=true;
   movementDefaultType='sale';
+  stopMovementRowDrag();movementRenderedRows=[];movementRowHandles.clear();
   resetMovementForm();
   $('mvList').replaceChildren();
   for(const id of ['mvDifference','mvMessage']) $(id).textContent='';
