@@ -2669,8 +2669,7 @@ const DigitalPayments = (() => {
       return dots;
     }
     function itemButton(label, row, choice, primary = false) {
-      const textAction = choice==='excluded' || label==='Incluir de nuevo';
-      const button = actionIcon&&!textAction?actionIcon(label,choice==='verified'?'closing':'edit',()=>decide(row,choice)):node('button',label,primary?'':'secondary');button.type='button';button.disabled=saving||refreshing;
+      const button = actionIcon?actionIcon(label,choice==='verified'?'closing':choice==='excluded'?'delete':'edit',()=>decide(row,choice)):node('button',label,primary?'':'secondary');button.type='button';button.disabled=saving||refreshing;
       button.onclick=()=>decide(row,choice);return button;
     }
     function render() {
@@ -2730,6 +2729,11 @@ const DigitalPayments = (() => {
           if(decision==='verified') actions.append(itemButton('Volver a pendiente',row,'pending'));
         }
         if(row.legacy)actions.replaceChildren();
+        else {
+          const desktopToggle=decision==='excluded'?itemButton('Incluir de nuevo',row,'pending'):itemButton('Excluir',row,'excluded');
+          desktopToggle.className+=' dp-desktop-exclusion';
+          actions.append(desktopToggle);
+        }
         const date=node('td',row.savedDate?formatCivilDate(row.savedDate):formatTimestamp(row.transactionAt??row.receivedAt),'dp-cell-date');
         date.title=row.transactionAt?'Fecha de la transacción':'Fecha de recepción del correo';
         const payer=node('td',undefined,'dp-cell-payer');payer.append(who);
@@ -2738,7 +2742,6 @@ const DigitalPayments = (() => {
         if(row.transactionId&&row.transactionId!==row.reference)reference.append(node('div',row.transactionId,'dp-meta'));
         const amount=node('td',undefined,'amount dp-cell-amount');amount.append(node('span',row.amount===null?'—':money(row.amount)));
         const status=node('td',undefined,'dp-cell-status');status.append(value.children[1]);
-        if(!row.legacy) status.append(decision==='excluded'?itemButton('Incluir de nuevo',row,'pending'):itemButton('Excluir',row,'excluded'));
         const actionCell=node('td',undefined,'dp-cell-actions');actionCell.append(actions);
         const platformCell=node('td',platform,'dp-cell-platform');
         const detailCells=[date,platformCell,reference,status,actionCell];

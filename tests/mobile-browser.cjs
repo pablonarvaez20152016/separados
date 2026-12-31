@@ -178,13 +178,26 @@ async function run(){
       assert.ok((await exclusion.boundingBox()).width>=44);
       assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     }
+    const desktopToggle=page.locator('#dpList .dp-row-actions .dp-desktop-exclusion');
+    await page.locator('#dpList .dp-details-toggle').click();
+    assert.equal(await desktopToggle.isVisible(),false);
+    assert.equal(await badge.isVisible(),true);
     await page.setViewportSize({width:1024,height:800});
+    assert.equal(await desktopToggle.isVisible(),true);
+    assert.equal(await desktopToggle.getAttribute('aria-label'),'Incluir de nuevo');
+    assert.equal(await desktopToggle.locator('svg').count(),1);
+    assert.equal(await page.locator('#dpList .dp-cell-status button').count(),0);
+    assert.equal(await badge.isVisible(),false);
     assert.equal(await exclusion.isVisible(),false);
     assert.equal(await page.locator('#dpList .dp-cell-status .dp-excluded').isVisible(),true);
     await page.setViewportSize({width:320,height:680});
     await exclusion.click();
     await badge.waitFor({state:'detached'});
     assert.match(await exclusion.getAttribute('aria-label'),/^Excluir/);
+    await page.setViewportSize({width:768,height:800});
+    assert.equal(await desktopToggle.getAttribute('aria-label'),'Excluir');
+    assert.equal(await desktopToggle.isVisible(),true);
+    assert.equal(await exclusion.isVisible(),false);
     await page.evaluate(()=>locked());
     await page.locator('#mvCompact table').waitFor({state:'detached'});
     await page.reload();
