@@ -32,7 +32,7 @@ const Movements = (() => {
   function normalize(value={}) {
     return {rowOrder:[...new Set((Array.isArray(value?.rowOrder)?value.rowOrder:[]).filter(key=>typeof key==='string'&&key.length>0&&key.length<=300))],digitalTotals:(Array.isArray(value?.digitalTotals)?value.digitalTotals:[]).filter(r=>r&&date(r.date)&&amount(r.amount)).map(r=>({date:r.date,amount:r.amount})),baseRules:(Array.isArray(value?.baseRules)?value.baseRules:[]).filter(r=>r&&date(r.date)&&typeof r.enabled==='boolean'&&amount(r.amount)).map(r=>({date:r.date,enabled:r.enabled,amount:r.amount})),entries:(Array.isArray(value?.entries)?value.entries:[]).filter(r=>r && typeof r.id==='string' && date(r.date) && Object.hasOwn(types,r.type) && ['cash','digital'].includes(r.account) && amount(r.amount) && r.amount>0).map(r=>({id:r.id,date:r.date,type:r.type,account:r.account,amount:r.amount,description:String(r.description||'').slice(0,200),user:String(r.user||'').slice(0,80)})),
       digital:(Array.isArray(value?.digital)?value.digital:[]).filter(r=>r && date(r.date) && amount(r.amount)).map(r=>({date:r.date,amount:Array.isArray(r.rows)?normalizeDigitalRows(r.rows).reduce((n,row)=>n+row.amount,0):r.amount,account:String(r.account||''),updated:String(r.updated||''),user:String(r.user||'').slice(0,80),...(Array.isArray(r.rows)?{rows:normalizeDigitalRows(r.rows)}:{})})),
-      closings:(Array.isArray(value?.closings)?value.closings:[]).filter(r=>r && date(r.date) && amount(r.counted)).map(r=>({date:r.date,counted:r.counted,...(amount(r.digitalTotal)?{digitalTotal:r.digitalTotal}:{}),baseAmount:amount(r.baseAmount)?r.baseAmount:0,user:String(r.user||'').slice(0,80)}))};
+      closings:(Array.isArray(value?.closings)?value.closings:[]).filter(r=>r && date(r.date) && amount(r.counted)).map(r=>({date:r.date,counted:r.counted,...(Number.isSafeInteger(r.cashAdjustment)?{cashAdjustment:r.cashAdjustment}:{}),...(amount(r.digitalTotal)?{digitalTotal:r.digitalTotal}:{}),baseAmount:amount(r.baseAmount)?r.baseAmount:0,user:String(r.user||'').slice(0,80)}))};
   }
   function baseConfig(state,day) {
     return (state.baseRules||[]).filter(r=>r.date<=day).sort((a,b)=>a.date.localeCompare(b.date)).at(-1)||{enabled:false,amount:DAILY_BASE};
@@ -73,6 +73,7 @@ const Movements = (() => {
     }
     const days=new Set([...state.digital,...state.entries,...state.closings].filter(r=>include(r.date)).map(r=>r.date));
     const verified=[...days].reduce((n,d)=>n+closingDigital(state,d).total,0);
+    for(const d of days) cash+=cashAdjustment(state,d);
     cash-=verified;digital+=verified;
     const firstDay=[...state.entries,...state.digital,...state.closings].map(r=>r.date).filter(d=>d<=day).sort()[0]||day;
     cash+=cumulative?(state.entries.some(r=>r.date<=day&&r.type==='initial'&&r.account==='cash')?0:dailyBase(state,firstDay)):dailyBase(state,day);
@@ -83,6 +84,9 @@ const Movements = (() => {
     const raw=String(value).trim();
     if(!/^(?:\d+|\d{1,3}(?:\.\d{3})+)$/.test(raw)) throw Error('Ingresa pesos enteros, sin decimales.');
     const n=Number(raw.replace(/\./g,''));if(!amount(n)||(!zero&&n===0)) throw Error('Ingresa un valor válido '+(zero?'desde cero.':'mayor que cero.'));return n;
+  }
+  function cashAdjustment(state,day) {
+    return state.closings.find(r=>r.date===day)?.cashAdjustment ?? 0;
   }
   function ledger(state, day) {
     const snapshot=state.digital.find(r=>r.date===day);
@@ -106,6 +110,10 @@ const Movements = (() => {
     else if(snapshot) rows.push({key:'digital:'+day,date:day,type:'digitalDaily',account:'digital',category:'Digital del día',concept:'Pagos digitales verificados del día',entry:snapshot.amount,exit:0,user:snapshot.user,note:'Resumen de Gmail. Actualizar desde Pagos digitales.',synthetic:true});
     if(reconciliation.pending) rows.push({key:'closing:'+day,date:day,type:'closingDigital',account:'digital',category:'Digital pendiente de desglose',concept:'Digital de cierre pendiente de desglose',entry:reconciliation.pending,exit:0,user:state.closings.find(r=>r.date===day)?.user||'',note:'Diferencia del cierre. Se reduce al registrar pagos digitales faltantes.',synthetic:true});
     if(remaining) rows.push({key:'reconcile:'+day,date:day,type:'reconcile',account:'cash',category:'Conciliación',concept:'Digital superior al total de ventas registrado',entry:0,exit:remaining,user:'',note:'Compensa la distribución; revisa las ventas registradas.',synthetic:true});
+    const adjustment=cashAdjustment(state,day);
+    if(adjustment) rows.push({key:'cashAdjustment:'+day,date:day,type:'cashAdjustment',account:'cash',
+      concept:adjustment>0?'Sobrante de caja':'Faltante de caja',entry:Math.max(0,adjustment),
+      exit:Math.max(0,-adjustment),note:'Diferencia de efectivo al terminar el cierre',synthetic:true});
     return rows;
   }
   return {types,date,normalize,totals,parse,ledger,closingDigital,previewClosing,mergeDigitalRows,dailyBase,baseConfig,DAILY_BASE};
@@ -305,7 +313,7 @@ function movementDifference() {
     $('mvCloseSummary').replaceChildren();
     for(const [label,value] of rows){const row=mvNode('div');row.append(mvNode('span',label),mvNode('strong',money(value)));$('mvCloseSummary').append(row);}
     $('mvCloseError').textContent='';$('mvCloseSave').disabled=movementBusy;
-    if($('mvCounted').value.trim()) {const diff=Movements.parse($('mvCounted').value,true)-preview.balance.cash;$('mvDifference').textContent=diff===0?'Coincide':(diff>0?'Sobrante: ':'Faltante: ')+money(Math.abs(diff));}
+    if($('mvCounted').value.trim()) {const diff=Movements.parse($('mvCounted').value,true)-preview.balance.cash;$('mvDifference').textContent=diff===0?'Coincide':(diff>0?'Sobrante: se suman ':'Faltante: se restan ')+money(Math.abs(diff))+' al cerrar. Neto: '+money(preview.balance.total+diff);}
     else $('mvDifference').textContent='';
     return preview;
   }catch(error){$('mvCloseError').textContent=error.message;$('mvCloseSave').disabled=true;$('mvCloseSummary').replaceChildren();$('mvDifference').textContent='';return null;}
@@ -369,7 +377,7 @@ function initializeMovements() {
   $('mvType').onchange=updateMovementType;$('mvCancel').onclick=resetMovementForm;
   $('mvDay').onchange=()=>{if($('mvDay').value&&!Movements.date($('mvDay').value))return;renderMovements();if(!$('mvId').value){$('mvDate').value=$('mvDay').value||DigitalPayments.civilDate();updateMovementDate();}};
   $('mvSearch').oninput=()=>renderMovementTable($('mvDay').value);
-  for(const id of ['mvFilterType','mvFilterAccount','mvFilterCategory']) $(id).onchange=()=>renderMovementTable($('mvDay').value);
+  for(const id of ['mvFilterType','mvFilterAccount']) $(id).onchange=()=>renderMovementTable($('mvDay').value);
   $('mvClearOmitted').onclick=()=>{movementOmitted.clear();renderMovementTable($('mvDay').value);};$('mvCounted').oninput=movementDifference;
   $('mvForm').onsubmit=async e=>{e.preventDefault();if(!key||movementBusy)return;
     try {const allClosings=!$('mvDay').value,type=$('mvType').value,date=$('mvDate').value,account=type==='digitalDetail'?'digital':type==='sale'?'cash':$('mvAccount').value;
@@ -386,7 +394,9 @@ function initializeMovements() {
     try {const date=movementClosingDay,digitalTotal=Movements.parse($('mvDigitalTotal').value,true);
       if(!$('mvCounted').value.trim()&&preview.balance.cash<0)throw Error('El efectivo esperado es negativo. Revisa los registros o ingresa el efectivo contado.');
       const counted=$('mvCounted').value.trim()?Movements.parse($('mvCounted').value,true):preview.balance.cash;
-      await persistMovements({...movements,digitalTotals:(movements.digitalTotals||[]).filter(r=>r.date!==date),closings:[...movements.closings.filter(r=>r.date!==date),{date,counted,digitalTotal,baseAmount:Movements.dailyBase(movements,date),user:typeof seller==='string'?seller:''}]});
+      const cashAdjustment=counted-preview.balance.cash;
+      if(!Number.isSafeInteger(cashAdjustment))throw Error('El ajuste excede el importe permitido.');
+      await persistMovements({...movements,digitalTotals:(movements.digitalTotals||[]).filter(r=>r.date!==date),closings:[...movements.closings.filter(r=>r.date!==date),{date,counted,cashAdjustment,digitalTotal,baseAmount:Movements.dailyBase(movements,date),user:typeof seller==='string'?seller:''}]});
       $('mvClosing').close();renderMovements();$('mvMessage').textContent='';
     }catch(error){$('mvCloseError').textContent=error.message||'No se pudo terminar el cierre.';}
   };
@@ -425,7 +435,7 @@ function toggleMovementDigitals(day) {
   renderMovementTable($('mvDay').value);movementDigitalToggles.get(day)?.focus();
 }
 function movementDigitalDetails(group,day) {
-  const tr=mvNode('tr',undefined,'mv-digital-detail-row'),td=mvNode('td');td.colSpan=10;tr.append(td);
+  const tr=mvNode('tr',undefined,'mv-digital-detail-row'),td=mvNode('td');td.colSpan=9;tr.append(td);
   const table=mvNode('table',undefined,'mv-digital-details-table');table.id=day?'mvDigitalDetails':'mvDigitalDetails-'+group.date;table.setAttribute('aria-label','Registros de ventas digitales del '+formatCivilDate(group.date));
   const head=mvNode('thead'),header=mvNode('tr');
   for(const title of ['Concepto','Tipo','Valor','Omit.','Acciones']){const th=mvNode('th',title);th.setAttribute('scope','col');header.append(th);}head.append(header);table.append(head);
@@ -448,15 +458,14 @@ function renderMovementTable(day) {
   movementRowHandles.clear();
   cancelMovementDigitalEditor(false);
   finishMovementDrag();movementValueRowPositions.clear();
-  const selectionContext=JSON.stringify([day,$('mvSearch').value,$('mvFilterType').value,$('mvFilterAccount').value,$('mvFilterCategory').value]);
+  const selectionContext=JSON.stringify([day,$('mvSearch').value,$('mvFilterType').value,$('mvFilterAccount').value]);
   if(selectionContext!==movementSelectionContext){movementValueSelection.clear();movementSelectionAnchor='';movementSelectionContext=selectionContext;movementDigitalExpandedDays.clear();}
   movementValueCells.clear();
   const q=$('mvSearch').value.trim().toLocaleLowerCase('es');
   const dates=day?[day]:[...new Set(movements.closings.map(closing=>closing.date))].sort();
   $('mvRecordsTitle').textContent=day?'Registros del día':'Todos los cierres';
   const filteredRows=dates.flatMap(date=>Movements.ledger(movements,date)).filter(r=>(!q||(r.concept+' '+r.note).toLocaleLowerCase('es').includes(q))&&
-    (!$('mvFilterType').value||r.type===$('mvFilterType').value)&&(!$('mvFilterAccount').value||r.account===$('mvFilterAccount').value)&&
-    (!$('mvFilterCategory').value||r.category===$('mvFilterCategory').value));
+    (!$('mvFilterType').value||r.type===$('mvFilterType').value)&&(!$('mvFilterAccount').value||r.account===$('mvFilterAccount').value));
   const rows=groupMovementDigitals(filteredRows);movementDigitalToggles.clear();
   let balance=0,entry=0,exit=0;
   const calculated=rows.map(r=>{if(!(r.groupRows?r.groupOmitted:movementOmitted.has(r.key))){entry+=r.entry;exit+=r.exit;balance+=r.entry-r.exit;}return {...r,balance};});
@@ -467,13 +476,13 @@ function renderMovementTable(day) {
   calculated.forEach((row,index)=>movementValueRowPositions.set(row.key,index));
   const list=$('mvList');list.replaceChildren();
   function cell(tr,text,cls){const td=mvNode('td',text,cls);tr.append(td);return td;}
-  if(!calculated.length){const tr=mvNode('tr');const td=cell(tr,!day&&!movements.closings.length?'Aún no hay cierres guardados. Elige una fecha para ver sus movimientos.':'No hay registros para esta fecha y estos filtros.','dp-empty');td.colSpan=10;list.append(tr);}
-  const typeLabels={...Movements.types,dailyBase:'Base diaria',digitalGroup:'Ingreso digital',digitalDaily:'Ingreso digital',closingDigital:'Digital de cierre',reconcile:'Ajuste de conciliación'};
+  if(!calculated.length){const tr=mvNode('tr');const td=cell(tr,!day&&!movements.closings.length?'Aún no hay cierres guardados. Elige una fecha para ver sus movimientos.':'No hay registros para esta fecha y estos filtros.','dp-empty');td.colSpan=9;list.append(tr);}
+  const typeLabels={...Movements.types,cashAdjustment:'Ajuste de cierre',dailyBase:'Base diaria',digitalGroup:'Ingreso digital',digitalDaily:'Ingreso digital',closingDigital:'Digital de cierre',reconcile:'Ajuste de conciliación'};
   for(const r of calculated){const digitalExpanded=movementDigitalExpandedDays.has(r.date);const tr=mvNode('tr',undefined,(r.groupRows?r.groupOmitted:movementOmitted.has(r.key))?'mv-omitted':'');
     cell(tr,formatCivilDate(r.date));const concept=cell(tr,r.groupRows?undefined:r.concept,'mv-concept');
     if(r.groupRows){const toggle=mvNode('button',(digitalExpanded?'\u2212 ':'+ ')+r.concept,'mv-digital-toggle');toggle.type='button';toggle.setAttribute('aria-expanded',String(digitalExpanded));if(digitalExpanded)toggle.setAttribute('aria-controls',day?'mvDigitalDetails':'mvDigitalDetails-'+r.date);toggle.onclick=()=>toggleMovementDigitals(r.date);movementDigitalToggles.set(r.date,toggle);concept.append(toggle);tr.className+=' mv-digital-group';tr.onclick=e=>{if(!e.target?.closest?.('button,input,a,label'))toggleMovementDigitals(r.date);};}
     if(r.note)concept.append(mvNode('span',r.type==='sale'?'Total: '+money(r.amount)+' · Digital: '+money(r.amount-r.entry):r.note,'dp-meta'));
-    cell(tr,typeLabels[r.type]);cell(tr,r.account==='cash'?'Caja / efectivo':'Digital');cell(tr,r.category);
+    cell(tr,typeLabels[r.type]);cell(tr,r.account==='cash'?'Caja / efectivo':'Digital');
     movementValueCell(tr,r,'entry',r.entry||r.type==='sale'||r.type==='digitalDaily'||r.groupRows?r.entry:null,'mv-in','entrada');
     movementValueCell(tr,r,'exit',r.exit||null,'mv-out','salida');
     movementValueCell(tr,r,'balance',r.balance,'','saldo acumulado');
@@ -492,7 +501,7 @@ function renderMovementTable(day) {
     if(r.groupRows)actionGroup.append(movementActionIcon('Editar total digital','edit',()=>openMovementDigitalEditor(r.date)),movementActionIcon(digitalExpanded?'Ocultar registros digitales':'Mostrar registros digitales','mail',()=>toggleMovementDigitals(r.date)));
     else if(!r.synthetic) actionGroup.append(movementActionIcon('Editar '+r.concept,'edit',()=>editMovement(r)),movementActionIcon('Eliminar '+r.concept,'delete',()=>deleteMovement(r)));
     else if(r.type==='dailyBase') actionGroup.append(movementActionIcon('Base autom\u00e1tica','automatic'));
-    else if(r.type==='closingDigital') actionGroup.append(movementActionIcon('Ver cierre','closing',()=>openMovementClosing(r.date)));
+    else if(r.type==='closingDigital'||r.type==='cashAdjustment') actionGroup.append(movementActionIcon('Ver cierre','closing',()=>openMovementClosing(r.date)));
     else actionGroup.append(movementActionIcon('Ver pagos digitales','mail',()=>{showView('digitalPaymentsView');$('dpDate').value=r.date;$('dpDate').dispatchEvent(new Event('change'));}));
     list.append(tr);
     if(r.groupRows&&digitalExpanded)list.append(movementDigitalDetails(r,day));

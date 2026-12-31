@@ -141,9 +141,24 @@ async function run(){
   assert.equal(vm.runInContext('movements.digital.length',context),1);
   set('Day','2026-12-27');context.openMovementClosing();set('Counted','260000');await context.$('mvCloseForm').onsubmit({preventDefault(){}});
   assert.equal(vm.runInContext('movements.closings[0].counted',context),260000);
+  assert.equal(html.includes('mvFilterCategory'),false);
+  assert.match(context.$('mvTableTotals').textContent,/Neto: 350000/);
+  for(const [value,cash] of [['260000',260000],['480000',480000],['0',0],['460000',460000],['',460000]]) {
+    context.openMovementClosing();set('Counted',value);
+    await context.$('mvCloseForm').onsubmit({preventDefault(){}});
+    const state=M.normalize(vm.runInContext('movements',context));
+    assert.equal(state.closings.length,1);
+    const totals=M.totals(state,'2026-12-27');
+    assert.equal(totals.cash,cash);
+    assert.equal(totals.digital,90000);
+    assert.equal(totals.sales,350000);
+    const rows=M.ledger(state,'2026-12-27');
+    assert.equal(rows.filter(r=>r.type==='cashAdjustment').length,cash===460000?0:1);
+    assert.equal(rows.reduce((n,r)=>n+r.entry-r.exit,0),cash+90000);
+  }
   context.renderMovementTable('2026-12-27');
   assert.equal(context.$('mvList').children.length,3);
-  assert.equal(context.$('mvList').children[0].children.length,10);
+  assert.equal(context.$('mvList').children[0].children.length,9);
   const beforeSelection=vm.runInContext('JSON.stringify(movements)',context);
   context.selectMovementValue('entry:'+id+':entry');context.selectMovementValue('digital:2026-12-27:entry');
   assert.match(context.$('mvSelectionSummary').textContent,/Suma: 350000/);assert.equal(context.$('mvSelectionBar').hidden,false);
@@ -200,13 +215,14 @@ async function run(){
   context.renderMovementTable('2026-12-27');
   const beforeGroup=vm.runInContext('JSON.stringify(movements)',context),beforeGroupTotals=context.$('mvTableTotals').textContent;
   const grouped=vm.runInContext("groupMovementDigitals(Movements.ledger(movements,'2026-12-27')).find(r=>r.groupRows)",context);
+  assert.equal(vm.runInContext('movements.closings[0].cashAdjustment',context),60000);
   assert.equal(grouped.groupRows.length,2);assert.equal(grouped.entry,150000);
-  assert.equal(context.$('mvList').children.length,3);
-  context.toggleMovementDigitals('2026-12-27');assert.equal(context.$('mvList').children.length,4);
-  const detail=context.$('mvList').children[1].children[0].children[0];
+  assert.equal(context.$('mvList').children.length,4);
+  context.toggleMovementDigitals('2026-12-27');assert.equal(context.$('mvList').children.length,5);
+  const detail=context.$('mvList').children.find(row=>row.className==='mv-digital-detail-row').children[0].children[0];
   assert.equal(detail.id,'mvDigitalDetails');assert.equal(detail.children[0].children[0].children.length,5);assert.equal(detail.children[1].children.length,2);
   assert.equal(context.$('mvTableTotals').textContent,beforeGroupTotals);
-  context.toggleMovementDigitals('2026-12-27');assert.equal(context.$('mvList').children.length,3);
+  context.toggleMovementDigitals('2026-12-27');assert.equal(context.$('mvList').children.length,4);
   assert.equal(vm.runInContext('JSON.stringify(movements)',context),beforeGroup);
   vm.runInContext("movementOmitted.add('digital:2026-12-27')",context);
   const partiallyOmitted=vm.runInContext("groupMovementDigitals(Movements.ledger(movements,'2026-12-27')).find(r=>r.groupRows)",context);
@@ -247,7 +263,7 @@ async function run(){
     {date:'2026-12-26',counted:120000,digitalTotal:80000,baseAmount:0}
   ]});
   vm.runInContext('movements=closedDaysFixture;movementOmitted.clear();',context);
-  set('Day','');set('Search','');set('FilterType','');set('FilterAccount','');set('FilterCategory','');context.renderMovements();
+  set('Day','');set('Search','');set('FilterType','');set('FilterAccount','');context.renderMovements();
   assert.equal(context.$('mvDay').value,'');assert.equal(context.$('mvList').children.length,4);
   assert.match(context.$('mvTableTotals').textContent,/Neto: 300000/);
   assert.ok(context.$('mvList').children.every(row=>row.children[0].textContent!=='2026-12-27'));
@@ -260,7 +276,7 @@ async function run(){
   set('Day','2026-12-27');context.$('mvDay').onchange();assert.equal(context.$('mvList').children.length,1);assert.match(context.$('mvTableTotals').textContent,/Neto: 300000/);
   set('Day','');context.$('mvDay').onchange();assert.equal(context.$('mvList').children.length,4);
   context.quickEditFixture=M.normalize({entries:[{id:'saleQuick',date:'2026-12-27',type:'sale',account:'cash',amount:300000},{id:'expenseQuick',date:'2026-12-27',type:'expense',account:'cash',amount:32000}],digital:[{date:'2026-12-27',amount:100000}]});
-  vm.runInContext('movements=quickEditFixture;movementOmitted.clear()',context);set('Day','2026-12-27');set('FilterType','');set('FilterAccount','');set('FilterCategory','');set('Search','');context.renderMovements();
+  vm.runInContext('movements=quickEditFixture;movementOmitted.clear()',context);set('Day','2026-12-27');set('FilterType','');set('FilterAccount','');set('Search','');context.renderMovements();
   const doubleClickCell=id=>{context.quickCellId=id;vm.runInContext('movementValueCells.get(quickCellId).button.ondblclick({preventDefault(){},stopPropagation(){}})',context);};
   doubleClickCell('entry:saleQuick:entry');assert.equal(currentEditor().input.value,'300000');currentEditor().input.value='400000';await currentEditor().input.onkeydown(keyEvent('Enter'));
   assert.equal(currentEditor(),null);assert.equal(vm.runInContext("movements.entries.find(r=>r.id==='saleQuick').amount",context),400000);assert.equal(vm.runInContext("Movements.totals(movements,'2026-12-27').cash",context),268000);

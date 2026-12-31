@@ -19,7 +19,7 @@ Los pagos Bold reconocidos se integran en el mismo grupo de ventas digitales. Se
 - El resumen guarda importe, fecha, cuenta Gmail y última consulta. No guarda correos ni tokens. Solo se admite un resumen digital por día; cambiar de cuenta exige confirmar el reemplazo.
 - Saldo inicial, otros ingresos, gastos y ajustes afectan el medio elegido. Las ventas se distribuyen restando el resumen digital al efectivo y asignándolo a digital. No agregar de nuevo como otro ingreso lo ya incluido en ventas.
 - Saldo acumulado hasta la fecha = saldos iniciales + ventas + otros ingresos + ajustes de entrada - gastos - ajustes de salida. La distribución entre efectivo y digital depende de que estén conciliados todos los días.
-- Efectivo de ventas no incluye gastos ni saldo inicial. El cierre compara el contado con el efectivo acumulado esperado, incluyendo ambos. Un cierre guarda el conteo, no altera el saldo ni bloquea ediciones. Si se modifican registros, la comparación se recalcula.
+- Efectivo de ventas no incluye gastos ni saldo inicial. El cierre compara el contado con el efectivo esperado del día. Al terminar, guarda la diferencia como ajuste de caja.
 - Editar reemplaza un registro; eliminar requiere confirmación. No se guarda historial de versiones. Los importes negativos resultantes se muestran, sin ocultarlos ni limitarlos a cero.
 - Las descripciones son opcionales. No se determina el origen del digital ni se calcula ganancia. Un préstamo o transferencia se puede describir como ingreso/salida por ahora; no existe seguimiento de deuda ni vínculo entre dos operaciones.
 - Los datos se guardan en la bóveda cifrada y se incluyen en exportación, restauración y recuperación. Copias antiguas abren con Movimientos vacío. Se mantiene el límite existente de 5 MB para importar archivos: es adecuado para esta prueba, pero no es almacenamiento ilimitado. Respaldar regularmente.
@@ -34,7 +34,7 @@ La tabla presenta Fecha, Concepto, Tipo, Cuenta, Categoría, Entrada, Salida, Sa
 
 El digital verificado guardado aparece como una única fila derivada por fecha, incluso cuando su importe es cero. Actualizar el resumen reemplaza esa fila. Las filas de ventas presentan solo su componente efectivo en Entrada y muestran el total original y la parte digital descontada debajo del concepto. El descuento se aplica a las ventas en orden de registro hasta distribuir el resumen digital completo. No se presupone qué venta individual se pagó digitalmente. Si el digital supera el total de ventas, aparece una salida de conciliación en efectivo por la diferencia; así se conserva el neto y la discrepancia queda visible.
 
-Los filtros por concepto, tipo, cuenta y categoría afectan únicamente la tabla. El acumulado empieza en cero para los registros filtrados del día, se calcula en orden de registro y puede mostrarse en orden inverso. No representa el saldo disponible acumulado de todos los días. Omitir permite simular exclusiones en entradas, salidas y saldo de la tabla, sin modificar registros, tarjetas ni cierres; la selección es temporal y se limpia al bloquear o cargar otra bóveda. Las filas sintéticas también pueden omitirse para simular, sin borrar la conciliación guardada.
+Los filtros por concepto, tipo y cuenta afectan únicamente la tabla. El acumulado empieza en cero para los registros filtrados del día, se calcula en orden de registro y puede mostrarse en orden inverso. No representa el saldo disponible acumulado de todos los días. Omitir permite simular exclusiones en entradas, salidas y saldo de la tabla, sin modificar registros, tarjetas ni cierres; la selección es temporal y se limpia al bloquear o cargar otra bóveda. Las filas sintéticas también pueden omitirse para simular, sin borrar la conciliación guardada.
 
 Los nuevos registros conservan el nombre del operador, sin roles. Los antiguos sin ese dato muestran «—». La cuenta Gmail del resumen no se presenta como si fuera el usuario que lo registró. La fecha continúa filtrándose con el control Consultar día. Las acciones Editar y Eliminar siguen disponibles para registros manuales; Ver digitales abre la fecha correspondiente en Pagos digitales.
 
@@ -92,7 +92,7 @@ Pruebas: base desactivada, importe personalizado, vigencia por fecha, fila e imp
 
 En la tabla se pueden seleccionar celdas monetarias de Entrada, Salida y Saldo acumulado. Un clic (o Enter/Espacio con el botón enfocado) alterna la selección; Shift + clic incluye el rango entre dos celdas de la misma columna. Se pueden combinar celdas de varias columnas. La banda al pie muestra cantidad seleccionada y suma de los valores tal como aparecen; las salidas positivas se suman como importes positivos, no como un neto contable. Los saldos negativos conservan su signo y los ceros son seleccionables; los guiones no.
 
-Limpiar selección elimina las marcas. Cambiar fecha, búsqueda, tipo, cuenta o categoría limpia la selección; invertir el orden la conserva. Al recalcular la tabla se eliminan celdas que ya no existen y se actualizan los valores de las seleccionadas. La selección es solo de consulta, vive en memoria y se limpia al bloquear o abrir otra bóveda. No modifica movimientos, omisiones, cierres ni respaldos. La suma usa enteros exactos BigInt para evitar redondeos al sumar muchas celdas.
+Limpiar selección elimina las marcas. Cambiar fecha, búsqueda, tipo o cuenta limpia la selección; invertir el orden la conserva. Al recalcular la tabla se eliminan celdas que ya no existen y se actualizan los valores de las seleccionadas. La selección es solo de consulta, vive en memoria y se limpia al bloquear o abrir otra bóveda. No modifica movimientos, omisiones, cierres ni respaldos. La suma usa enteros exactos BigInt para evitar redondeos al sumar muchas celdas.
 
 Validación: selección múltiple, alternancia, rango por columna, limpieza y cambio de filtro, comprobando que el estado financiero no cambia. Sintaxis y suites existentes correctas. Pendiente comprobación visual y recorrido de teclado en navegador. Sin despliegue.
 
@@ -147,3 +147,9 @@ Verificados doble clic sin modal, Enter, Escape, pérdida de foco, validación, 
 Se retira Usuario de la tabla principal de Movimientos y del detalle de digitales. El nombre de quien inició sesión se muestra junto a Salir, se actualiza al ingresar o recuperar acceso y se borra al bloquear. Los nombres largos conservan el texto completo en el atributo title. Se preserva el usuario almacenado de cada movimiento; solo cambia su presentación.
 
 Se ajustan las tablas a diez columnas (detalle: cinco), sus anchos y colspans. Verificados inicio/limpieza de nombre y cantidad de columnas; sintaxis, suites y diff --check correctos. Pendiente revisión visual. Sin despliegue.
+
+## Ajuste de efectivo al terminar el cierre
+
+El sobrante se suma como entrada y el faltante se resta como salida. El ajuste se guarda por fecha y se muestra en Movimientos como Ajuste de cierre. No cambia las ventas, gastos ni digitales. El neto del día sin filtros ni omisiones equivale al contado más el saldo digital del día.
+
+Al repetir el cierre se sustituye el ajuste anterior. El valor cero es un conteo explícito. Dejar el campo vacío usa el efectivo esperado y elimina el ajuste. Los cambios posteriores de movimientos se reflejan en el saldo sin modificar el ajuste guardado. Los cierres antiguos conservan sus resultados hasta volver a terminarlos.

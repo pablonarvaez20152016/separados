@@ -881,7 +881,7 @@ function locked() {
   movements = Movements.normalize();
   movementOmitted.clear();
   clearMovementSelection();movementValueCells.clear();movementSelectionContext='';
-  for(const id of ['mvFilterType','mvFilterAccount','mvFilterCategory','mvTableTotals']) $(id).value='';
+  for(const id of ['mvFilterType','mvFilterAccount','mvTableTotals']) $(id).value='';
   $('mvTableTotals').textContent=''; $('mvClearOmitted').hidden=true;
   movementDefaultType='sale';
   stopMovementRowDrag();movementRenderedRows=[];movementRowHandles.clear();
@@ -1756,14 +1756,7 @@ $('list').onclick = event => {
     target.closest('tr')?.querySelector('[data-select-reservation]'));
   if (!button) return handleReservationAction(event);
   const id = button.dataset.selectReservation;
-  if (!event.ctrlKey && !event.metaKey) {
-    selectedReservations.clear();
-    selectedReservations.add(id);
-  } else if (selectedReservations.has(id)) {
-    selectedReservations.delete(id);
-  } else {
-    selectedReservations.add(id);
-  }
+  selectTableRow(selectedReservations,id,event);
   updateReservationSelection();
 };
 $('reservationHistory').onclick = handleReservationAction;
@@ -2089,6 +2082,12 @@ $('recoverForm').onsubmit=async e=>{e.preventDefault();clearRecoverErrors();try{
 // BEGIN DigitalPayments (isolated module)
 // Google Identity Services + Gmail REST. Raw mail and OAuth tokens stay in memory.
 // Configuration, review decisions and minimal receipt data use the existing vault.
+function selectTableRow(selected, id, event) {
+  if (!event.ctrlKey && !event.metaKey) selected.clear();
+  if (selected.has(id)) selected.delete(id);
+  else selected.add(id);
+}
+
 const DigitalPayments = (() => {
   const SCOPE = 'https://www.googleapis.com/auth/gmail.readonly';
   const API = 'https://gmail.googleapis.com/gmail/v1/users/me';
@@ -2146,15 +2145,17 @@ const DigitalPayments = (() => {
     try {return new TextDecoder().decode(Uint8Array.from(atob(value.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0)));} catch {return '';}
   }
   function htmlText(html) {
+    const accents = {aacute:'á',eacute:'é',iacute:'í',oacute:'ó',uacute:'ú',ntilde:'ñ'};
     // No innerHTML/DOMParser of mail, no requests for HTML resources or attachments.
     return html.replace(/<(script|style|head)\b[^>]*>[\s\S]*?<\/\1\s*>/gi, '')
       .replace(/<!--[\s\S]*?-->/g, '').replace(/<(?:br|\/p|\/div|\/tr|\/li|\/td|\/h[1-6]|\/section|\/blockquote)\b[^>]*>/gi, '\n')
       .replace(/<[^>]+>/g, ' ').replace(/&(?:nbsp|#160);/gi, ' ')
+      .replace(/&(aacute|eacute|iacute|oacute|uacute|ntilde);/gi, (_, key) => accents[key.toLowerCase()])
       .replace(/&amp;/gi, '&').replace(/&lt;/gi, '<').replace(/&gt;/gi, '>')
       .replace(/&#(\d{1,6});/g, (_, n) => Number(n) <= 0x10ffff ? String.fromCodePoint(Number(n)) : '')
       .replace(/&#x([0-9a-f]{1,6});/gi, (_, n) => parseInt(n,16) <= 0x10ffff ? String.fromCodePoint(parseInt(n,16)) : '');
   }
-  function mailText(part) {
+  function mailText(part, htmlOnly = false) {
     const plain = [], html = [];
     function walk(node) {
       if (!node || node.filename || node.mimeType === 'message/rfc822') return;
@@ -2163,7 +2164,7 @@ const DigitalPayments = (() => {
       if (Array.isArray(node.parts)) node.parts.forEach(walk);
     }
     walk(part);
-    return (plain.some(Boolean) ? plain : html).join('\n').slice(0, 100000);
+    return (!htmlOnly && plain.some(text => text.trim()) ? plain : html).join('\n').slice(0, 100000);
   }
   function getHeader(message, name) {
     return message.payload?.headers?.find(h => String(h.name).toLowerCase() === name)?.value || '';
@@ -2213,12 +2214,15 @@ const DigitalPayments = (() => {
     const date = Date.parse(day+'T'+m[4]+':'+m[5]+':'+m[6]+'-05:00');
     return Number.isFinite(date) ? date : null;
   }
-  function parseBoldMessage(message, senders) {
+  function parseBoldMessage(message, senders, body) {
     const id = clean(message.id, 128), receivedAt = Number(message.internalDate);
     const subject = clean(getHeader(message, 'subject'), 350);
     const from = senderAddress(getHeader(message, 'from'));
-    const lines = mailText(message.payload).replace(/\r\n?/g, '\n').split('\n')
-      .map(line => line.replace(/^\s*>+\s?/, '').trim()).filter(Boolean);
+    const lines = body.replace(/\r\n?/g, '\n').split('\n')
+      .flatMap(line => line.trim().startsWith('|') ? line.split('|') : [line])
+      .map(line => line.replace(/^\s*>+\s?/, '').replace(/[\u200b\u200c\u200d\ufeff]/g,'')
+        .trim().replace(/^\*{1,2}([^*]+)\*{1,2}$/, '$1').replace(/\s+/g,' '))
+      .filter(line => line && !/^:?-{3,}:?$/.test(line));
     const normalizedLines = lines.map(normalize);
     function field(label) {
       const pattern = new RegExp('^' + label + '(?=\\s|:|$)\\s*:?\\s*(.*)$', 'i');
@@ -2251,8 +2255,10 @@ const DigitalPayments = (() => {
     if (rejected || /\b(?:devolucion|reembolso|reintegro)\b/.test(normalize(subject))) return null;
     const total = field('total'), subtotal = field('subtotal'), tip = field('propina');
     const amount = parseCOP(total.value);
-    const approvedIndex = normalizedLines.indexOf('transaccion aprobada');
-    const headingAmount = approvedIndex >= 0 ? parseCOP(lines[approvedIndex+1]) : null;
+    const approvals = normalizedLines.flatMap((line,index) => {
+      const match = line.match(/^transaccion aprobada(?:\s*:?\s*(\$.+))?$/);
+      return match ? [parseCOP(match[1] || lines[index+1])] : [];
+    });
     const dateValues = [...new Set(lines.filter(line => /^\d{4}\/\d{2}\/\d{2}\s+\d{2}:\d{2}:\d{2}$/.test(line)))];
     const dateMatch = dateValues.length === 1 ? dateValues[0].match(/^(\d{4})\/(\d{2})\/(\d{2})\s+(.*)$/) : null;
     const transactionAt = dateMatch ? parseTransactionDate(dateMatch[3]+'/'+dateMatch[2]+'/'+dateMatch[1]+' '+dateMatch[4]) : null;
@@ -2264,10 +2270,11 @@ const DigitalPayments = (() => {
     const subtotalAmount = subtotal.values.length ? parseCOP(subtotal.value, true) : null;
     const tipAmount = tip.values.length ? parseCOP(tip.value, true) : null;
     let kind = 'ambiguous', reason = '';
-    if (!trusted) reason = 'Confirma el remitente de Bold y, si es un reenvío, también su remitente real en Configuración Gmail.';
+    if (!allowed.has(BOLD_SENDER)) reason = 'Agrega no-responder@bold.co a los remitentes confirmados en Configuraci\u00f3n Gmail y guarda para incluir este pago.';
+    else if (!trusted) reason = 'Confirma el remitente de Bold y, si es un reenvío, también su remitente real en Configuración Gmail.';
     else if (!subjectMatch || subjectConflict) reason = 'El asunto original de Bold falta, no coincide o hay varios mensajes reenviados.';
-    else if (approvedIndex < 0) reason = 'El correo no indica una transacción aprobada de forma inequívoca.';
-    else if (amount === null || headingAmount !== amount || parseCOP(subjectMatch[1]) !== amount) reason = 'El total de Bold, el encabezado y el asunto no coinciden o faltan.';
+    else if (!approvals.length) reason = 'El correo no indica una transacción aprobada de forma inequívoca.';
+    else if (amount === null || approvals.some(value => value !== amount) || parseCOP(subjectMatch[1]) !== amount) reason = 'El total de Bold, el encabezado y el asunto no coinciden o faltan.';
     else if (!normalizedLines.includes(merchant)) reason = 'El comercio del asunto no coincide con el comprobante.';
     else if ((subtotal.values.length && subtotalAmount === null) || (tip.values.length && tipAmount === null) ||
       (subtotalAmount !== null && subtotalAmount + (tipAmount ?? 0) !== amount)) reason = 'Subtotal, propina y total de Bold no coinciden.';
@@ -2287,7 +2294,16 @@ const DigitalPayments = (() => {
     const combined = subject + '\n' + body;
     const directionText = normalize(combined);
     if (from === BOLD_SENDER || /\bid de transaccion bold\b/.test(directionText) ||
-      /\bbold\b/.test(directionText) && /\bcompra por\b/.test(directionText)) return parseBoldMessage(message, senders);
+      /\bbold\b/.test(directionText) && /\bcompra por\b/.test(directionText)) {
+      const row = parseBoldMessage(message, senders, body);
+      if (from !== BOLD_SENDER || row?.kind !== 'ambiguous' || !message.payload.parts) return row;
+      const html = mailText(message.payload, true);
+      if (!html || html === body) return row;
+      const receipt = parseBoldMessage(message, senders, html);
+      if (receipt?.kind !== 'received') return receipt || null;
+      // Check both versions together so conflicting totals or IDs remain pending.
+      return parseBoldMessage(message, senders, body + '\n' + html);
+    }
     const entity = labeled(body, 'banco|entidad(?: financiera)?|banco(?: de origen)?');
     if (!/\bnequi\b/.test(directionText) && !/\bnequi\b/.test(normalize(from))) return null;
     const trusted = from === NEQUI_SENDER && senders.map(x=>clean(x).toLowerCase()).includes(from);
@@ -2405,6 +2421,7 @@ const DigitalPayments = (() => {
       }
       return deduplicate([...live,...saved]);
     }
+    const selectedPayments = new Set();
     function connected() {return !!token && Date.now() < expiresAt;}
     function stopTimer() {if (timer) clearInterval(timer); timer = null;}
     function updateTimer() {
@@ -2421,7 +2438,7 @@ const DigitalPayments = (() => {
       const accessToken = token;
       cancelRequests(); stopTimer(); clearTimeout(expiryTimer); expiryTimer = null;
       token = ''; expiresAt = 0; detectedVisible = false;
-      if (!preserve) {cache = new Map(); loaded = false; lastUpdated = null;}
+      if (!preserve) {selectedPayments.clear();cache = new Map(); loaded = false; lastUpdated = null;}
       notice = reason;
       if (revoke && accessToken && globalThis.google?.accounts?.oauth2?.revoke) {
         try {google.accounts.oauth2.revoke(accessToken, () => {});} catch {}
@@ -2661,11 +2678,24 @@ const DigitalPayments = (() => {
       if (!filtered.length) {
         const empty=node('tr'), cell=node('td',refreshing?'Consultando los movimientos…':loaded ? (query?'No hay coincidencias con la búsqueda.':'No se encontraron movimientos candidatos.') : 'Conecta Gmail para consultar los pagos.','dp-empty');cell.colSpan=7;if(refreshing)cell.append(loadingDots());empty.append(cell);list.append(empty);
       }
+      const visiblePicks = new Map();
       for (const row of filtered) {
         const decision=decisionFor(row,state), li=node('tr');
         const who=node('div',undefined,'dp-identity');
         const platform = row.legacy?'—':row.provider === 'bold' ? 'Bold' : 'Nequi';
-        who.append(node('strong',row.payer||(row.provider==='bold'?'Pago Bold':'Pagador no informado')),node('span',row.entity||'Entidad no informada','dp-meta'));
+        const name = row.payer || (row.provider==='bold'?'Pago Bold':'Pagador no informado');
+        const pick = node('button', name, 'reservation-pick');
+        pick.type = 'button';
+        pick.setAttribute('aria-label', 'Seleccionar pago de ' + name + ' ' + (row.reference || money(row.amount)));
+        pick.setAttribute('aria-pressed', String(selectedPayments.has(row.id)));
+        visiblePicks.set(row.id,pick);
+        li.onclick = event => {
+          const control = event.target.closest('button, a, input, label');
+          if (control && control !== pick) return;
+          selectTableRow(selectedPayments,row.id,event);
+          for (const [id,button] of visiblePicks) button.setAttribute('aria-pressed',String(selectedPayments.has(id)));
+        };
+        who.append(pick,node('span',row.entity||'Entidad no informada','dp-meta'));
         const value=node('div',undefined,'dp-value');
         value.append(node('strong',row.amount===null?'—':money(row.amount)),node('span',
           decision==='excluded'?'Excluido':row.kind==='ambiguous'?'Pendiente · ambiguo':decision==='verified'?'Verificado en '+platform+' (manual)':'Detectado por correo',
@@ -2702,7 +2732,7 @@ const DigitalPayments = (() => {
     el('Refresh').onclick=refresh;
     el('Form').onsubmit=saveSettings;
     el('Automatic').onchange=setAutomatic;
-    dateInput.onchange=()=>{cancelRequests();cache=new Map();lastUpdated=null;loaded=false;contextDay=dateInput.value;notice='';render();updateTimer();if(connected())refresh();};
+    dateInput.onchange=()=>{selectedPayments.clear();cancelRequests();cache=new Map();lastUpdated=null;loaded=false;contextDay=dateInput.value;notice='';render();updateTimer();if(connected())refresh();};
     searchInput.oninput=render;
     document.addEventListener('visibilitychange',updateTimer);
     return {setActive, reset, render, requiresConnection, connectAfterLogin};

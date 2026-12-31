@@ -78,6 +78,32 @@ assert.equal(dp.parseMessage(forward({text:htmlForward,mime:'text/html'}),allowe
 const quotedForward=(header+'\n'+body).split('\n').map(line=>'> '+line).join('\n');
 assert.equal(dp.parseMessage(forward({text:quotedForward}),allowed).kind,'received');
 
+// Synthetic direct receipt with the full table in the HTML alternative.
+const cardTitle = 'Compra por $190.000 en Tienda Ficticia';
+const cardHtml = htmlReceipt.replaceAll('126.000','190.000').replace('120.000','190.000')
+  .replace('$ 6.000','$ 0').replaceAll('transacci\u00f3n','transacci&oacute;n')
+  .replace('2026/12/24 16:29:02','2026/12/30 13:22:26')
+  .replace('TXTEST001','TXFAKE190').replace('ID de transacci&oacute;n Bold','ID de <span>transacci&oacute;n</span> Bold');
+function alternatives(plain) {
+  const mail=fake({title:cardTitle,from:'Bold <'+boldSender+'>'});
+  mail.payload={headers:mail.payload.headers,mimeType:'multipart/alternative',parts:[
+    fake({text:plain}).payload, fake({text:cardHtml,mime:'text/html'}).payload
+  ]};
+  return dp.parseMessage(mail,allowed);
+}
+const card=alternatives('Bold Pagos');
+assert.equal(card.kind,'received',card.reason);
+assert.equal(card.amount,190000);
+assert.equal(card.transactionAt,Date.parse('2026-12-30T13:22:26-05:00'));
+assert.equal(card.transactionId,'TXFAKE190');
+assert.equal(alternatives('Total: $ 191.000').kind,'ambiguous');
+assert.equal(alternatives('Transacci\u00f3n rechazada'),null);
+const tableText=zeroTip.replaceAll('120.000','190.000').replace('TXTEST001','TXFAKE190')
+  .replace('2026/12/24 16:29:02','2026/12/30 13:22:26').split('\n').map(x=>'| **'+x+'** |').join('\n');
+const tableRow=dp.parseMessage(fake({id:'table190',title:cardTitle,text:tableText}),allowed);
+assert.equal(tableRow.kind,'received',tableRow.reason);
+assert.equal(dp.summarise(dp.deduplicate([card,tableRow]),dp.normalizeState()).detected,190000);
+
 const duplicate = dp.parseMessage(forward(), allowed);
 assert.equal(dp.deduplicate([direct,duplicate]).length,1);
 const conflict = dp.parseMessage(fake({id:'conflict',title:subject.replace('126.000','127.000'),text:body.replaceAll('126.000','127.000').replace('120.000','121.000')}),allowed);

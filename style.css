@@ -766,8 +766,8 @@ textarea.reminder-message:focus { outline: 2px solid var(--brand); outline-offse
   padding: 0;
   background: transparent;
 }
-#list tr:has(.reservation-pick) { cursor: pointer; }
-#list tr.reservation-selected { background: var(--brand-soft); }
+:is(#list, #dpList) tr:has(.reservation-pick) { cursor: pointer; }
+#list tr.reservation-selected, #dpList tr:has(.reservation-pick[aria-pressed="true"]) { background: var(--brand-soft); }
 .reservation-pick { padding: 0; border-radius: var(--radius-control); background: transparent; color: inherit; font: inherit; text-align: left; overflow-wrap: anywhere; }
 .reservation-pick:hover { filter: none; }
 @media (max-width: 767px) {
@@ -870,7 +870,8 @@ textarea.reminder-message:focus { outline: 2px solid var(--brand); outline-offse
 .dp-table .dp-row-actions { justify-content:center; gap:var(--space-1); }
 #digitalPaymentsView .dp-table :is(.mv-action-icon,.dp-link) { display:inline-flex; justify-content:center; align-items:center; width:28px; height:36px; min-height:36px; padding:var(--space-1); margin:0; flex:none; border-radius:var(--radius-control); }
 #digitalPaymentsView .dp-table .dp-link .mv-action-icon { padding:0; width:auto; height:auto; min-height:0; background:transparent; }
-.dp-table .dp-identity strong { font-weight:500; }
+.dp-table .dp-identity .reservation-pick { font-weight:500; min-height:36px; white-space:normal; }
+@media(max-width:768px) { .dp-table .dp-identity .reservation-pick { min-height:var(--control-mobile); } }
 @media(max-width:768px) {
   .dp-table { min-width:1040px; }
   .dp-table thead input { height:var(--control-mobile); min-height:var(--control-mobile); font-size:1rem; }
@@ -934,7 +935,7 @@ textarea.reminder-message:focus { outline: 2px solid var(--brand); outline-offse
 #movementsView .mv-table thead :is(input,select) { display:block; width:100%; min-width:0; box-sizing:border-box; margin:0; height:36px; min-height:36px; padding:var(--space-1) var(--space-2); font-size:var(--font-list); border-radius:var(--radius-control); }
 #movementsView .mv-table thead select { max-width:180px; }
 #movementsView .mv-table .mv-date-column { min-width:148px; }
-#movementsView .mv-table thead th:nth-child(3), #movementsView .mv-table thead th:nth-child(5) { min-width:160px; }
+#movementsView .mv-table thead th:nth-child(3) { min-width:160px; }
 #movementsView .mv-table thead th:nth-child(4) { min-width:140px; }
 @media(max-width:768px) { #movementsView .mv-table thead :is(input,select) { height:var(--control-mobile); min-height:var(--control-mobile); font-size:1rem; } }
 #mvClosing { width:min(620px,calc(100% - var(--space-4))); max-height:calc(100dvh - var(--space-4)); overflow:auto; box-sizing:border-box; }
@@ -949,15 +950,13 @@ textarea.reminder-message:focus { outline: 2px solid var(--brand); outline-offse
 #movementsView .mv-table .mv-date-column,
 #movementsView .mv-table thead th:nth-child(3),
 #movementsView .mv-table thead th:nth-child(4),
-#movementsView .mv-table thead th:nth-child(5),
 #movementsView .mv-table .mv-actions { min-width:0; }
 #movementsView .mv-col-date { width:12%; }
 #movementsView .mv-col-concept { width:21%; }
-#movementsView .mv-col-type { width:10%; }
-#movementsView .mv-col-account { width:8%; }
-#movementsView .mv-col-category { width:10%; }
-#movementsView .mv-col-money { width:9%; }
-#movementsView .mv-col-balance { width:10%; }
+#movementsView .mv-col-type { width:13%; }
+#movementsView .mv-col-account { width:11%; }
+#movementsView .mv-col-money { width:11%; }
+#movementsView .mv-col-balance { width:12%; }
 
 #movementsView .mv-col-omit { width:3%; }
 #movementsView .mv-col-actions { width:8%; }
