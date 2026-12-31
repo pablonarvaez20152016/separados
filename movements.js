@@ -205,7 +205,7 @@ function finishMovementDrag(cancel=false) {
   movementDrag=null;
 }
 function movementValueCell(tr,row,column,value,cls,label) {
-  const td=mvNode('td',undefined,'mv-money '+(cls||''));tr.append(td);
+  const td=mvNode('td',undefined,'mv-money mv-value-'+column+' '+(cls||''));td.setAttribute('role','cell');td.setAttribute('data-label',column==='entry'?'Entrada':column==='exit'?'Salida':'Saldo');tr.append(td);
   td.onpointerenter=e=>extendMovementDrag(movementValueRowPositions.get(row.key),column,e);
   if(value===null){td.textContent='\u2014';return;}
   const id=row.key+':'+column,button=mvNode('button',money(value),'mv-value-select');button.type='button';
@@ -413,7 +413,7 @@ async function deleteMovement(r) {
   catch {$('mvMessage').textContent='No se pudo eliminar.';}
 }
 function movementActionIcon(label,kind,handler) {
-  const paths={edit:'M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7M16 3l5 5M10 14l3-1 9-9-3-3-9 9-1 4',delete:'M3 6h18M9 6V4h6v2M5 6l1 14h12l1-14M10 10v6M14 10v6',closing:'M8 7h8M8 11h3M8 16l3 3 5-5M4 3h16v18H4z',mail:'M3 5h18v14H3zM3 5l9 7 9-7',automatic:'M12 3v3M12 18v3M3 12h3M18 12h3M6 6l2 2M16 16l2 2M6 18l2-2M16 8l2-2M9 9h6v6H9z'};
+  const paths={eye:'M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0',edit:'M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7M16 3l5 5M10 14l3-1 9-9-3-3-9 9-1 4',delete:'M3 6h18M9 6V4h6v2M5 6l1 14h12l1-14M10 10v6M14 10v6',closing:'M8 7h8M8 11h3M8 16l3 3 5-5M4 3h16v18H4z',mail:'M3 5h18v14H3zM3 5l9 7 9-7',automatic:'M12 3v3M12 18v3M3 12h3M18 12h3M6 6l2 2M16 16l2 2M6 18l2-2M16 8l2-2M9 9h6v6H9z'};
   const button=mvNode(handler?'button':'span',undefined,'secondary mv-action-icon'+(kind==='delete'?' mv-delete':''));
   if(handler){button.type='button';button.onclick=handler;button.disabled=movementBusy;}
   else button.setAttribute('role','img');
@@ -437,7 +437,7 @@ function toggleMovementDigitals(day) {
 }
 function movementDigitalDetails(group,day) {
   const tr=mvNode('tr',undefined,'mv-digital-detail-row'),td=mvNode('td');td.colSpan=9;tr.append(td);
-  const table=mvNode('table',undefined,'mv-digital-details-table');table.id=day?'mvDigitalDetails':'mvDigitalDetails-'+group.date;table.setAttribute('aria-label','Registros de ventas digitales del '+formatCivilDate(group.date));
+  const table=mvNode('table',undefined,'mv-digital-details-table');table.setAttribute('role','table');table.id=day?'mvDigitalDetails':'mvDigitalDetails-'+group.date;table.setAttribute('aria-label','Registros de ventas digitales del '+formatCivilDate(group.date));
   const head=mvNode('thead'),header=mvNode('tr');
   for(const title of ['Concepto','Tipo','Valor','Omit.','Acciones']){const th=mvNode('th',title);th.setAttribute('scope','col');header.append(th);}head.append(header);table.append(head);
   const body=mvNode('tbody');table.append(body);
@@ -469,25 +469,25 @@ function renderMovementTable(day) {
     (!$('mvFilterType').value||r.type===$('mvFilterType').value)&&(!$('mvFilterAccount').value||r.account===$('mvFilterAccount').value));
   const rows=groupMovementDigitals(filteredRows);movementDigitalToggles.clear();
   let balance=0,entry=0,exit=0;
-  const calculated=rows.map(r=>{if(!(r.groupRows?r.groupOmitted:movementOmitted.has(r.key))){entry+=r.entry;exit+=r.exit;balance+=r.entry-r.exit;}return {...r,balance};});
-  calculated.reverse();
+  const ordered=[...rows].reverse();
   const ranks=new Map((movements.rowOrder||[]).map((key,index)=>[key,index]));
-  calculated.sort((a,b)=>(ranks.get(a.key)??-1)-(ranks.get(b.key)??-1));
+  ordered.sort((a,b)=>(ranks.get(a.key)??-1)-(ranks.get(b.key)??-1));
+  const calculated=[...ordered].reverse().map(r=>{if(!(r.groupRows?r.groupOmitted:movementOmitted.has(r.key))){entry+=r.entry;exit+=r.exit;balance+=r.entry-r.exit;}return {...r,balance};}).reverse();
   movementRenderedRows=calculated;
   calculated.forEach((row,index)=>movementValueRowPositions.set(row.key,index));
   const list=$('mvList');list.replaceChildren();
-  function cell(tr,text,cls){const td=mvNode('td',text,cls);tr.append(td);return td;}
+  function cell(tr,text,cls){const td=mvNode('td',text,cls);td.setAttribute('role','cell');tr.append(td);return td;}
   if(!calculated.length){const tr=mvNode('tr');const td=cell(tr,!day&&!movements.closings.length?'Aún no hay cierres guardados. Elige una fecha para ver sus movimientos.':'No hay registros para esta fecha y estos filtros.','dp-empty');td.colSpan=9;list.append(tr);}
   const typeLabels={...Movements.types,cashAdjustment:'Ajuste de cierre',dailyBase:'Base diaria',digitalGroup:'Ingreso digital',digitalDaily:'Ingreso digital',closingDigital:'Digital de cierre',reconcile:'Ajuste de conciliación'};
   for(const r of calculated){const digitalExpanded=movementDigitalExpandedDays.has(r.date);const tr=mvNode('tr',undefined,(r.groupRows?r.groupOmitted:movementOmitted.has(r.key))?'mv-omitted':'');
-    cell(tr,formatCivilDate(r.date));const concept=cell(tr,r.groupRows?undefined:r.concept,'mv-concept');
+    tr.setAttribute('role','row');cell(tr,formatCivilDate(r.date),'mv-record-date');const concept=cell(tr,r.groupRows?undefined:r.concept,'mv-concept');
     if(r.groupRows){const toggle=mvNode('button',(digitalExpanded?'\u2212 ':'+ ')+r.concept,'mv-digital-toggle');toggle.type='button';toggle.setAttribute('aria-expanded',String(digitalExpanded));if(digitalExpanded)toggle.setAttribute('aria-controls',day?'mvDigitalDetails':'mvDigitalDetails-'+r.date);toggle.onclick=()=>toggleMovementDigitals(r.date);movementDigitalToggles.set(r.date,toggle);concept.append(toggle);tr.className+=' mv-digital-group';tr.onclick=e=>{if(!e.target?.closest?.('button,input,a,label'))toggleMovementDigitals(r.date);};}
     if(r.note)concept.append(mvNode('span',r.type==='sale'?'Total: '+money(r.amount)+' · Digital: '+money(r.amount-r.entry):r.note,'dp-meta'));
-    cell(tr,typeLabels[r.type]);cell(tr,r.account==='cash'?'Caja / efectivo':'Digital');
+    cell(tr,typeLabels[r.type],'mv-record-type');cell(tr,r.account==='cash'?'Caja / efectivo':'Digital','mv-record-account');
     movementValueCell(tr,r,'entry',r.entry||r.type==='sale'||r.type==='digitalDaily'||r.groupRows?r.entry:null,'mv-in','entrada');
     movementValueCell(tr,r,'exit',r.exit||null,'mv-out','salida');
     movementValueCell(tr,r,'balance',r.balance,'','saldo acumulado');
-    const omitCell=cell(tr);const label=mvNode('label',undefined,'mv-omit-label');const checkbox=mvNode('input');checkbox.type='checkbox';checkbox.checked=r.groupRows?r.groupOmitted:movementOmitted.has(r.key);if(r.groupRows)checkbox.indeterminate=!r.groupOmitted&&r.groupRows.some(x=>movementOmitted.has(x.key));checkbox.setAttribute('aria-label','Omitir temporalmente '+r.concept+' del '+formatCivilDate(r.date));checkbox.onchange=()=>{for(const member of r.groupRows||[r]){if(checkbox.checked)movementOmitted.add(member.key);else movementOmitted.delete(member.key);}renderMovementTable(day);};label.append(checkbox);omitCell.append(label);
+    const omitCell=cell(tr,undefined,'mv-record-omit');const label=mvNode('label',undefined,'mv-omit-label');const checkbox=mvNode('input');checkbox.type='checkbox';checkbox.checked=r.groupRows?r.groupOmitted:movementOmitted.has(r.key);if(r.groupRows)checkbox.indeterminate=!r.groupOmitted&&r.groupRows.some(x=>movementOmitted.has(x.key));checkbox.setAttribute('aria-label','Omitir temporalmente '+r.concept+' del '+formatCivilDate(r.date));checkbox.onchange=()=>{for(const member of r.groupRows||[r]){if(checkbox.checked)movementOmitted.add(member.key);else movementOmitted.delete(member.key);}renderMovementTable(day);};label.append(checkbox);omitCell.append(label);
     const actions=cell(tr,undefined,'mv-actions');
     const actionGroup=mvNode('div',undefined,'mv-action-group');actions.append(actionGroup);
     const handle=mvNode('button','⠿','secondary mv-row-handle');handle.type='button';handle.draggable=true;handle.disabled=movementBusy;

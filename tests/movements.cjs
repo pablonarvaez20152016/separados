@@ -288,8 +288,10 @@ async function run(){
   context.reorderFixture=M.normalize({entries:[{id:'a',date:'2026-12-27',type:'sale',account:'cash',amount:100000},{id:'b',date:'2026-12-27',type:'expense',account:'cash',amount:20000},{id:'c',date:'2026-12-27',type:'income',account:'digital',amount:50000}]});
   context.save=async()=>{};vm.runInContext('movements=reorderFixture',context);context.renderMovements();
   const renderedKeys=()=>JSON.parse(vm.runInContext('JSON.stringify(movementRenderedRows.map(row=>row.key))',context));
+  const renderedBalances=()=>JSON.parse(vm.runInContext('JSON.stringify(movementRenderedRows.map(row=>row.balance))',context));
   const totalsBeforeReorder=vm.runInContext("JSON.stringify(Movements.totals(movements,'2026-12-27'))",context);
   assert.deepEqual(renderedKeys(),['entry:c','entry:b','entry:a']);
+  assert.deepEqual(renderedBalances(),[130000,80000,100000]);
   const firstRow=context.$('mvList').children[0],lastRow=context.$('mvList').children[2];
   const dragEvent={preventDefault(){},dataTransfer:{setData(type,value){assert.equal(type,'text/plain');assert.equal(value,'entry:c')}}};
   let scrollFrame,scrolled=0;context.requestAnimationFrame=fn=>{scrollFrame=fn;return 1};context.cancelAnimationFrame=()=>{};context.window.innerHeight=800;context.window.scrollBy=(x,y)=>scrolled+=y;
@@ -297,11 +299,15 @@ async function run(){
   context.document.listeners.dragover({clientY:799});scrollFrame();assert.equal(scrolled,10);
   lastRow.getBoundingClientRect=()=>({top:200,height:40});await lastRow.ondrop({clientY:239,preventDefault(){}});
   assert.equal(vm.runInContext('movementRowDrag',context),null);assert.deepEqual(renderedKeys(),['entry:b','entry:a','entry:c']);
+  assert.deepEqual(renderedBalances(),[130000,150000,50000]);
   assert.equal(vm.runInContext("JSON.stringify(Movements.totals(movements,'2026-12-27'))",context),totalsBeforeReorder);
   vm.runInContext('movements=Movements.normalize(JSON.parse(JSON.stringify(movements)))',context);context.renderMovements();assert.deepEqual(renderedKeys(),['entry:b','entry:a','entry:c']);
+  assert.deepEqual(renderedBalances(),[130000,150000,50000]);
   set('FilterAccount','cash');context.renderMovements();assert.deepEqual(renderedKeys(),['entry:b','entry:a']);
   await vm.runInContext("movementRowHandles.get('entry:a')",context).onkeydown({altKey:true,key:'ArrowUp',preventDefault(){}});
   assert.deepEqual(renderedKeys(),['entry:a','entry:b']);set('FilterAccount','');context.renderMovements();assert.deepEqual(renderedKeys(),['entry:a','entry:b','entry:c']);
+  assert.deepEqual(renderedBalances(),[130000,30000,50000]);
+  vm.runInContext("movementOmitted.add('entry:b')",context);context.renderMovements();assert.deepEqual(renderedBalances(),[150000,50000,50000]);vm.runInContext('movementOmitted.clear()',context);context.renderMovements();
   context.save=async()=>{throw Error('Disk full')};await context.moveMovementRow('entry:c','entry:a');assert.deepEqual(renderedKeys(),['entry:a','entry:b','entry:c']);assert.match(context.$('mvMessage').textContent,/No se pudo guardar el orden/);
   assert.deepEqual(JSON.parse(vm.runInContext('JSON.stringify(movements.rowOrder)',context)),['entry:a','entry:b','entry:c']);
   console.log('Movimientos OK: navegación, conciliación, edición, arrastre de filas, desplazamiento, teclado, orden persistido con filtros y reversión ante fallo.');

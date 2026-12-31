@@ -37,6 +37,13 @@ async function run(){
   f=fixture({messages:[message('msg1'),message('msg2')]});f.controller.setActive(true);f.get('dpDate').value='2026-12-27';await f.authorize();await new Promise(setImmediate);
   assert.equal(f.transfers.length,1);assert.equal(f.transfers[0].rows.length,1);assert.equal(f.transfers[0].rows[0].amount,300000);assert.equal(f.transfers[0].rows[0].verified,false);
   assert.equal(f.get('dpDetected').textContent,'****');assert.equal(f.get('dpToggleDetected').attributes['aria-pressed'],'false');
+  const detailButton=()=>f.get('dpList').children[0].children[4].children[1];
+  assert.equal(detailButton().attributes['aria-expanded'],'false');assert.match(detailButton().attributes['aria-label'],/Mostrar detalles/);assert.ok(detailButton().attributes['aria-controls']);
+  const stateBeforeDetails=JSON.stringify(f.state),transfersBeforeDetails=f.transfers.length;
+  detailButton().onclick();assert.equal(detailButton().attributes['aria-expanded'],'true');assert.equal(f.get('dpList').children[0].className,'dp-details-open');
+  f.controller.render();assert.equal(detailButton().attributes['aria-expanded'],'true');
+  detailButton().onclick();assert.equal(detailButton().attributes['aria-expanded'],'false');assert.equal(f.get('dpList').children[0].className,'');
+  assert.equal(JSON.stringify(f.state),stateBeforeDetails);assert.equal(f.transfers.length,transfersBeforeDetails);
   f.get('dpToggleDetected').onclick();assert.equal(f.get('dpDetected').textContent,'300000');assert.equal(f.get('dpToggleDetected').attributes['aria-pressed'],'true');
   f.get('dpToggleDetected').onclick();assert.equal(f.get('dpDetected').textContent,'****');
   await f.get('dpRefresh').onclick();assert.equal(f.transfers.at(-1).rows.length,1);

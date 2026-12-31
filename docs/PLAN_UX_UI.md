@@ -5,6 +5,7 @@ Referencia: ESTANDAR_UX_UI.md. Aplicar a interfaces nuevas y componentes modific
 ## Orden de navegación e inicio
 
 - Menú: Lista Separados, Crear separado, Histórico y después Movimientos, Pagos digitales, Contactos y Configuraciones.
+- En móvil, Histórico se muestra dentro de Más y se retira de la barra inferior. Escritorio conserva su ubicación original; ambos accesos reutilizan el controlador de navegación existente.
 - Inicio de sesión y recuperación abren siempre Lista Separados. Gmail puede solicitar autorización sin cambiar la vista; no bloquea la navegación.
 - En Movimientos la fecha vacía reúne los días con cierre guardado; elegir una fecha consulta ese día. Los detalles digitales se mantienen separados por fecha.
 - Movimientos inicia en hoy y permite ordenar las filas mediante el asa de arrastre de Acciones, con desplazamiento en los bordes y alternativa Alt + flechas. El orden se persiste cifrado sin alterar los cálculos. Se conserva la selección de importes para sumar; el selector de orden fue retirado. Verificación automatizada completada, revisión visual pendiente.
@@ -45,6 +46,14 @@ La comprobacion de sintaxis y las pruebas de formato no sustituyen esas pruebas 
 - Sin commit, push ni despliegue.
 
 ## Ajuste visual de Lista segun referencia del usuario
+
+- Movimientos móvil adopta filas compactas con fecha, descripción, entrada, salida y saldo; oculta columnas auxiliares y adapta el desglose digital. Formulario de ingreso en dos columnas, fuentes de registros de 13 px y campos de 16 px. Se conserva el cálculo de abajo hacia arriba. Se verifican las pruebas funcionales existentes; revisión visual y zoom pendientes.
+
+- Cabecera de Pagos digitales móvil reducida a controles esenciales, icono de actualización, indicadores en una banda y fecha. Sin textos auxiliares de excluidos/actualización, selector automático ni búsqueda por pagador. Se preservan mensajes de error/carga y escritorio. Validación automatizada completada; revisión visual pendiente.
+
+- Ajuste posterior en Pagos digitales móvil: fila cerrada con nombre, importe y ojo; el resto se despliega en la misma fila. Indicadores más compactos y controles táctiles conservados. Pruebas automatizadas de apertura/cierre correctas; comprobación visual pendiente.
+
+- Pagos digitales adopta el mismo patrón de filas en móvil hasta 767 px, con fecha y búsqueda arriba, datos del pago a la izquierda, valor/estado a la derecha y acciones al pie. Se conserva la tabla de escritorio y los controladores existentes. Pruebas automatizadas verificadas; recorrido visual pendiente porque el host de acceso al navegador no está disponible.
 - Filas moviles simplificadas: nombre con vistos, referencia y estado a la izquierda; saldo y abono a la derecha; acciones al pie.
 - Telefono, total y fechas adicionales siguen disponibles en detalle; escritorio no cambia.
 - Se conservan filtros, indicadores, acciones y areas tactiles de 44 px.
