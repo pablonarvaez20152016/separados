@@ -1,0 +1,21 @@
+{
+  "dependencies": {
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "private": true,
+  "name": "separados",
+  "devDependencies": {
+    "@tailwindcss/cli": "4.3.5",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "esbuild": "0.27.7",
+    "playwright-core": "1.66.1",
+    "tailwindcss": "4.3.5",
+    "typescript": "5.9.3"
+  },
+  "scripts": {
+    "build": "tsc --noEmit --strict --target es2022 --moduleResolution bundler --module esnext --jsx react-jsx cash-mobile.tsx && esbuild cash-mobile.tsx --bundle --jsx=automatic --minify --outfile=cash-mobile.js && tailwindcss -i cash-source.css -o cash-mobile.css --minify",
+    "test:mobile": "node tests/mobile-browser.cjs"
+  }
+}

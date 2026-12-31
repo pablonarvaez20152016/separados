@@ -4,7 +4,7 @@ const $ = id => document.getElementById(id), storageKey = 'separados.v1', enc = 
 // BEGIN VisibilityPreferences
 function createVisibilityPreferences(storage) {
   const preferenceKey='separados.visibility.v1';
-  const names=['balance','historyTotal','digitalDetected'];
+  const names=['balance','historyTotal','digitalDetected','movementDescription'];
   const values={};
   let stored;
   try {stored=JSON.parse(storage.getItem(preferenceKey)||'{}');} catch {}
@@ -579,6 +579,7 @@ function showView(id) {
     renderContacts();
   }
   if (id === 'activityView') renderActivity();
+  globalThis.cashMobile?.navigate(id);
   if (id === 'movementsView') renderMovements();
   if (id === 'movementSettingsView') renderMovementSettings();
   window.scrollTo(0, 0);
@@ -886,6 +887,7 @@ function locked() {
   movementDefaultType='sale';
   stopMovementRowDrag();movementRenderedRows=[];movementRowHandles.clear();
   resetMovementForm();
+  globalThis.cashMobile?.reset();
   $('mvList').replaceChildren();
   for(const id of ['mvDifference','mvMessage']) $(id).textContent='';
   $('mvCounted').value=''; $('mvSearch').value=''; $('mvDay').value=DigitalPayments.civilDate();
@@ -2596,7 +2598,7 @@ const DigitalPayments = (() => {
       if (day !== contextDay) {contextDay = day; cache = new Map(); loaded = false; lastUpdated = null;}
       refreshing = true; notice='Consultando Gmail…'; abort = new AbortController();
       const epoch = requestEpoch, controller = abort;
-      const draft = new Map(cache), senders = [...getState().config.senders], accessToken = token;
+      const draft = new Map([...cache].filter(([,row])=>!row?.savedDate)), senders = [...getState().config.senders], accessToken = token;
       render();
       const request = (path, signal) => apiRequest(path, signal,accessToken);
       request.parseMessage = message => parseMessage(message,senders);
@@ -2650,7 +2652,10 @@ const DigitalPayments = (() => {
         (ids.has(d.id) || row.referenceKey && d.referenceKey === row.referenceKey)));
       if (choice !== 'pending') decisions.push({account:before.config.account,id:row.id,referenceKey:row.referenceKey,state:choice});
       saving = true; render();
-      try {await persist({...before,decisions});notice='';try{await transferMovements();}catch{notice='Decisi\u00f3n guardada; falta actualizar Movimientos. Pulsa Actualizar.';}}
+      try {await persist({...before,decisions});notice='';
+        // Keep saved payments available for undo when the cash snapshot drops excluded rows.
+        if(row.savedDate&&choice==='excluded'&&active&&unlocked()&&getState().config.account===before.config.account&&(!dateInput.value||dateInput.value===row.savedDate))cache.set(row.id,row);
+        try{await transferMovements();}catch{notice='Decisi\u00f3n guardada; falta actualizar Movimientos. Pulsa Actualizar.';}}
       catch {notice='No se pudo guardar la decisión.';}
       finally {saving=false;render();}
     }
@@ -2664,7 +2669,8 @@ const DigitalPayments = (() => {
       return dots;
     }
     function itemButton(label, row, choice, primary = false) {
-      const button = actionIcon?actionIcon(label,choice==='verified'?'closing':choice==='excluded'?'delete':'edit',()=>decide(row,choice)):node('button',label,primary?'':'secondary');button.type='button';button.disabled=saving||refreshing;
+      const textAction = choice==='excluded' || label==='Incluir de nuevo';
+      const button = actionIcon&&!textAction?actionIcon(label,choice==='verified'?'closing':'edit',()=>decide(row,choice)):node('button',label,primary?'':'secondary');button.type='button';button.disabled=saving||refreshing;
       button.onclick=()=>decide(row,choice);return button;
     }
     function render() {
@@ -2719,11 +2725,9 @@ const DigitalPayments = (() => {
         const link=node('a',actionIcon?undefined:'Correo original','secondary dp-link');link.href='https://mail.google.com/mail/u/'+encodeURIComponent(config.account)+'/#all/'+encodeURIComponent(row.id);
         if(actionIcon){link.append(actionIcon('Correo original','mail'));link.setAttribute('aria-label','Correo original');link.title='Correo original';}
         link.target='_blank';link.rel='noopener noreferrer'; actions.append(link);
-        if (decision==='excluded') actions.append(itemButton('Incluir de nuevo',row,'pending'));
-        else {
+        if (decision!=='excluded') {
           if(row.kind==='received'&&decision!=='verified') actions.append(itemButton('Verifiqué en '+platform,row,'verified',true));
           if(decision==='verified') actions.append(itemButton('Volver a pendiente',row,'pending'));
-          actions.append(itemButton('Excluir',row,'excluded'));
         }
         if(row.legacy)actions.replaceChildren();
         const date=node('td',row.savedDate?formatCivilDate(row.savedDate):formatTimestamp(row.transactionAt??row.receivedAt),'dp-cell-date');
@@ -2734,6 +2738,7 @@ const DigitalPayments = (() => {
         if(row.transactionId&&row.transactionId!==row.reference)reference.append(node('div',row.transactionId,'dp-meta'));
         const amount=node('td',undefined,'amount dp-cell-amount');amount.append(node('span',row.amount===null?'—':money(row.amount)));
         const status=node('td',undefined,'dp-cell-status');status.append(value.children[1]);
+        if(!row.legacy) status.append(decision==='excluded'?itemButton('Incluir de nuevo',row,'pending'):itemButton('Excluir',row,'excluded'));
         const actionCell=node('td',undefined,'dp-cell-actions');actionCell.append(actions);
         const platformCell=node('td',platform,'dp-cell-platform');
         const detailCells=[date,platformCell,reference,status,actionCell];
@@ -2743,7 +2748,17 @@ const DigitalPayments = (() => {
         detailToggle.setAttribute('aria-controls',[...detailCells.map(cell=>cell.id),entity.id,...(reason?[reason.id]:[])].join(' '));
         const updateDetails=()=>{const open=expandedPayments.has(row.id);li.className=open?'dp-details-open':'';detailToggle.setAttribute('aria-expanded',String(open));const label=(open?'Ocultar':'Mostrar')+' detalles de '+name;detailToggle.setAttribute('aria-label',label);detailToggle.title=label;};
         detailToggle.onclick=event=>{event?.stopPropagation?.();if(expandedPayments.has(row.id))expandedPayments.delete(row.id);else expandedPayments.add(row.id);updateDetails();};
-        updateDetails();amount.append(detailToggle);
+        updateDetails();
+        const excluded=decision==='excluded';
+        if(excluded) amount.children[0].append(node('span','Excluido','dp-badge dp-excluded dp-mobile-exclusion'));
+        if(!row.legacy&&actionIcon){
+          const label=(excluded?'Incluir de nuevo':'Excluir')+' pago de '+name+(row.amount===null?'':' ('+money(row.amount)+')');
+          const toggle=actionIcon(label,excluded?'include':'exclude',()=>decide(row,excluded?'pending':'excluded'));
+          toggle.className+=' dp-mobile-exclusion';
+          toggle.disabled=saving||refreshing;
+          amount.append(toggle);
+        }
+        amount.append(detailToggle);
         for(const cell of [date,platformCell,payer,reference,amount,status,actionCell])cell.setAttribute('role','cell');
         li.append(date,platformCell,payer,reference,amount,status,actionCell);list.append(li);
       }

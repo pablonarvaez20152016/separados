@@ -60,10 +60,14 @@ async function run(){
   assert.equal(f.get('dpPending').textContent,'1');
   assert.equal(f.transfers[0].rows[0].ambiguous,true);
   assert.equal(f.transfers[0].rows[0].verified,false);
-  f.state.decisions=[{account:'store@example.test',id:'pending1',state:'excluded'}];
+  const find=(node,label)=>node.textContent===label?node:node.children.map(child=>find(child,label)).find(Boolean);
+  await find(f.get('dpList'),'Excluir').onclick();
   await f.get('dpRefresh').onclick();
   assert.equal(f.get('dpDetected').textContent,'0');
   assert.equal(f.transfers.at(-1).rows.length,0);
+  await find(f.get('dpList'),'Incluir de nuevo').onclick();
+  assert.equal(f.get('dpDetected').textContent,'300000');
+  assert.equal(f.transfers.at(-1).rows[0].ambiguous,true);
   const boldSubject='Compra por $125.000 en Tienda Ficticia';
   const boldBody=['---------- Forwarded message ---------','De: Bold <no-responder@bold.co>','Subject: '+boldSubject,
     'Transacción aprobada','$ 125.000','Tienda Ficticia','2026/12/24 16:29:02',
@@ -74,7 +78,6 @@ async function run(){
   f.controller.setActive(true);f.get('dpDate').value='2026-12-24';await f.authorize();await new Promise(setImmediate);
   assert.equal(f.transfers[0].day,'2026-12-24');assert.equal(f.transfers[0].rows[0].amount,125000);
   assert.equal(f.transfers[0].rows[0].provider,'bold');assert.equal(f.transfers[0].rows[0].referenceKey,'bold:BOLDTEST001');
-  const find=(node,label)=>node.textContent===label?node:node.children.map(child=>find(child,label)).find(Boolean);
   const verifyBold=find(f.get('dpList'),'Verifiqué en Bold');assert.ok(verifyBold);assert.equal(find(f.get('dpList'),'Verifiqué en Nequi'),undefined);
   f.context.confirm=()=>true;await verifyBold.onclick();assert.equal(f.transfers.at(-1).rows[0].verified,true);
   assert.equal(f.state.config.account,'store@example.test');

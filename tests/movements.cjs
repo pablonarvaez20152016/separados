@@ -11,6 +11,20 @@ function element(){return {value:'',hidden:false,disabled:false,textContent:'',c
 const context=vm.createContext({console,crypto:require('node:crypto').webcrypto,document:{createElement:element,createElementNS:element,listeners:{},addEventListener(name,fn){this.listeners[name]=fn}},$:id=>{assert.ok(nodes.has(id),'Falta en index.html: '+id);return nodes.get(id)},key:{},money:n=>String(n),formatInteger:n=>String(n),formatTimestamp:s=>s,formatCivilDate:s=>s,DigitalPayments:{civilDate:()=> '2026-12-27'},confirm:()=>true,save:async()=>{}});
 vm.runInContext(fs.readFileSync('movements.js','utf8')+'\nthis.M=Movements; this.movements=Movements.normalize();',context);
 const M=context.M;
+{
+  const sale={id:'total',date:'2026-12-30',type:'sale',account:'cash',amount:100000};
+  const extra={...sale,id:'extra',additionalSale:true};
+  const entries=M.normalize({entries:M.withMovement([sale],extra)}).entries;
+  assert.equal(entries.find(row=>row.id===extra.id).additionalSale,true);
+  assert.equal(M.hasTotalSale(entries,sale.date),true);
+  assert.equal(M.hasTotalSale(entries,sale.date,sale.id),false);
+  assert.equal(M.hasTotalSale([extra],sale.date),false);
+  assert.throws(()=>M.withMovement(entries,{...sale,id:'duplicate'}),/venta total/);
+  assert.equal(M.withMovement(entries,{...sale,amount:120000}).length,2);
+  const tomorrow={...sale,id:'tomorrow',date:'2026-12-31'};
+  const both=M.withMovement(entries,tomorrow);
+  assert.throws(()=>M.withMovement(both,{...sale,date:tomorrow.date}),/venta total/);
+}
 let state=M.normalize({baseRules:[{date:'2026-01-01',enabled:true,amount:200000}],entries:[{id:'1',date:'2026-12-27',type:'sale',account:'cash',amount:200000},{id:'2',date:'2026-12-27',type:'sale',account:'cash',amount:150000},{id:'3',date:'2026-12-27',type:'expense',account:'cash',amount:10000},{id:'4',date:'2026-12-26',type:'initial',account:'cash',amount:50000}],digital:[{date:'2026-12-27',amount:80000}]});
 let t=M.totals(state,'2026-12-27');assert.equal(t.sales,350000);assert.equal(t.cash,460000);assert.equal(t.digital,80000);assert.equal(t.total,540000);assert.equal(M.totals(state,'2026-12-27',true).cash,310000);
 assert.equal(M.totals(M.normalize({entries:state.entries}),'2026-12-27').missing.length,1);

@@ -31,7 +31,7 @@ const Movements = (() => {
     return rows;
   }
   function normalize(value={}) {
-    return {rowOrder:[...new Set((Array.isArray(value?.rowOrder)?value.rowOrder:[]).filter(key=>typeof key==='string'&&key.length>0&&key.length<=300))],digitalTotals:(Array.isArray(value?.digitalTotals)?value.digitalTotals:[]).filter(r=>r&&date(r.date)&&amount(r.amount)).map(r=>({date:r.date,amount:r.amount})),baseRules:(Array.isArray(value?.baseRules)?value.baseRules:[]).filter(r=>r&&date(r.date)&&typeof r.enabled==='boolean'&&amount(r.amount)).map(r=>({date:r.date,enabled:r.enabled,amount:r.amount})),entries:(Array.isArray(value?.entries)?value.entries:[]).filter(r=>r && typeof r.id==='string' && date(r.date) && Object.hasOwn(types,r.type) && ['cash','digital'].includes(r.account) && amount(r.amount) && r.amount>0).map(r=>({id:r.id,date:r.date,type:r.type,account:r.account,amount:r.amount,description:String(r.description||'').slice(0,200),user:String(r.user||'').slice(0,80)})),
+    return {rowOrder:[...new Set((Array.isArray(value?.rowOrder)?value.rowOrder:[]).filter(key=>typeof key==='string'&&key.length>0&&key.length<=300))],digitalTotals:(Array.isArray(value?.digitalTotals)?value.digitalTotals:[]).filter(r=>r&&date(r.date)&&amount(r.amount)).map(r=>({date:r.date,amount:r.amount})),baseRules:(Array.isArray(value?.baseRules)?value.baseRules:[]).filter(r=>r&&date(r.date)&&typeof r.enabled==='boolean'&&amount(r.amount)).map(r=>({date:r.date,enabled:r.enabled,amount:r.amount})),entries:(Array.isArray(value?.entries)?value.entries:[]).filter(r=>r && typeof r.id==='string' && date(r.date) && Object.hasOwn(types,r.type) && ['cash','digital'].includes(r.account) && amount(r.amount) && r.amount>0).map(r=>({id:r.id,date:r.date,type:r.type,...(r.type==='sale'&&r.additionalSale===true?{additionalSale:true}:{}),account:r.account,amount:r.amount,description:String(r.description||'').slice(0,200),user:String(r.user||'').slice(0,80)})),
       digital:(Array.isArray(value?.digital)?value.digital:[]).filter(r=>r && date(r.date) && amount(r.amount)).map(r=>({date:r.date,amount:Array.isArray(r.rows)?normalizeDigitalRows(r.rows).reduce((n,row)=>n+row.amount,0):r.amount,account:String(r.account||''),updated:String(r.updated||''),user:String(r.user||'').slice(0,80),...(Array.isArray(r.rows)?{rows:normalizeDigitalRows(r.rows)}:{})})),
       closings:(Array.isArray(value?.closings)?value.closings:[]).filter(r=>r && date(r.date) && amount(r.counted)).map(r=>({date:r.date,counted:r.counted,...(Number.isSafeInteger(r.cashAdjustment)?{cashAdjustment:r.cashAdjustment}:{}),...(amount(r.digitalTotal)?{digitalTotal:r.digitalTotal}:{}),baseAmount:amount(r.baseAmount)?r.baseAmount:0,user:String(r.user||'').slice(0,80)}))};
   }
@@ -97,7 +97,7 @@ const Movements = (() => {
       const deduction=r.type==='sale'?Math.min(remaining,r.amount):0;
       remaining-=deduction;
       const signed=['expense','adjustDown'].includes(r.type)?-r.amount:r.amount-deduction;
-      return {...r,key:'entry:'+r.id,concept:r.description||types[r.type],category:types[r.type],
+      return {...r,key:'entry:'+r.id,concept:r.description||(r.additionalSale?'Venta adicional':types[r.type]),category:types[r.type],
         account:r.type==='digitalDetail'?'digital':r.type==='sale'?'cash':r.account,entry:Math.max(0,signed),exit:Math.max(0,-signed),
         note:r.type==='sale'?'Total registrado: '+r.amount+' COP · Digital descontado: '+deduction+' COP':''};
     });
@@ -117,10 +117,22 @@ const Movements = (() => {
       exit:Math.max(0,-adjustment),note:'Diferencia de efectivo al terminar el cierre',synthetic:true});
     return rows;
   }
-  return {types,date,normalize,totals,parse,ledger,closingDigital,previewClosing,mergeDigitalRows,dailyBase,baseConfig,DAILY_BASE};
+  function hasTotalSale(entries,day,editingId='') {
+    return entries.some(row=>row.type==='sale'&&!row.additionalSale&&row.date===day&&row.id!==editingId);
+  }
+  function withMovement(entries,row) {
+    if(row.type==='sale'&&!row.additionalSale&&hasTotalSale(entries,row.date,row.id)){
+      throw Error('Ya hay una venta total para esa fecha. Edita la existente o registra una venta adicional.');
+    }
+    const next=[...entries.filter(r=>r.id!==row.id),row];
+    if(!Number.isSafeInteger(next.reduce((n,r)=>n+r.amount,0)))throw Error('El acumulado supera el l\u00edmite permitido.');
+    return next;
+  }
+  return {hasTotalSale,withMovement,types,date,normalize,totals,parse,ledger,closingDigital,previewClosing,mergeDigitalRows,dailyBase,baseConfig,DAILY_BASE};
 })();
 let movementBusy=false;
 let movementDefaultType='sale';
+let movementAdditionalSale=false;
 let movementDescriptionVisible=false;
 let movementDateEditing=false;
 const movementOmitted=new Set();
@@ -229,7 +241,7 @@ function updateMovementDate() {
   $('mvDateText').dateTime=$('mvDate').value;
 }
 function resetMovementForm() {
-  movementDateEditing=false;
+  movementDateEditing=false;movementAdditionalSale=false;
   $('mvForm').reset();$('mvType').value=movementDefaultType;setMovementDescription(movementDescriptionVisible);$('mvId').value='';$('mvDate').value=DigitalPayments.civilDate();
   $('mvFormTitle').textContent='Registrar movimiento';setMovementSaveLabel('Agregar movimiento');$('mvCancel').hidden=true;updateMovementType();updateMovementDate();
 }
@@ -352,7 +364,7 @@ function initializeMovements() {
   $('mvEditDate').onclick=()=>{if(!key||movementBusy)return;movementDateEditing=true;updateMovementDate();$('mvDate').focus();};
   document.addEventListener('pointerdown',event=>{
     if(!movementValueSelection.size || event.button!==0)return;
-    if(!event.target?.closest?.('#movementsView .mv-value-select'))clearMovementSelection();
+    if(!event.target?.closest?.('#movementsView .mv-value-select, #mvCompact [data-sum], #mvClearValueSelection'))clearMovementSelection();
   });
   document.addEventListener('pointerup',()=>finishMovementDrag());
   document.addEventListener('pointercancel',()=>finishMovementDrag(true));
@@ -374,9 +386,14 @@ function initializeMovements() {
   $('mvDigitalTotal').oninput=movementDifference;
   $('mvClosing').addEventListener('close',()=>{movementClosingDay='';$('mvCloseForm').reset();$('mvCloseSummary').replaceChildren();$('mvCloseError').textContent='';$('mvDifference').textContent='';$('mvOpenClosing').focus();});
   $('mvClosing').addEventListener('cancel',e=>{if(movementBusy)e.preventDefault();});
-  $('mvDescriptionToggle').onclick=()=>{const show=$('mvDescriptionDetails').hidden;setMovementDescription(show);if(show)$('mvDescription').focus();};
-  $('mvType').onchange=updateMovementType;$('mvCancel').onclick=resetMovementForm;
-  $('mvDay').onchange=()=>{if($('mvDay').value&&!Movements.date($('mvDay').value))return;renderMovements();if(!$('mvId').value){$('mvDate').value=$('mvDay').value||DigitalPayments.civilDate();updateMovementDate();}};
+  $('mvDescriptionToggle').onclick=()=>{
+    const show=$('mvDescriptionDetails').hidden;
+    setMovementDescription(show);
+    if(globalThis.cashMobile?.quickActive())visibilityPreferences.set('movementDescription',show);
+    if(show)$('mvDescription').focus();
+  };
+  $('mvType').onchange=()=>{movementAdditionalSale=false;updateMovementType();};$('mvCancel').onclick=resetMovementForm;
+  $('mvDay').onchange=()=>{if($('mvDay').value&&!Movements.date($('mvDay').value))return;renderMovements();if(!$('mvId').value){$('mvDate').value=$('mvDay').value||DigitalPayments.civilDate();updateMovementDate();globalThis.cashMobile?.syncQuick();}};
   $('mvSearch').oninput=()=>renderMovementTable($('mvDay').value);
   for(const id of ['mvFilterType','mvFilterAccount']) $(id).onchange=()=>renderMovementTable($('mvDay').value);
   $('mvClearOmitted').onclick=()=>{movementOmitted.clear();renderMovementTable($('mvDay').value);};$('mvCounted').oninput=movementDifference;
@@ -384,9 +401,23 @@ function initializeMovements() {
     try {const allClosings=!$('mvDay').value,type=$('mvType').value,date=$('mvDate').value,account=type==='digitalDetail'?'digital':type==='sale'?'cash':$('mvAccount').value;
       if(!Movements.date(date)||!Object.hasOwn(Movements.types,type)||!['cash','digital'].includes(account))throw Error('Revisa fecha, tipo y medio.');
       const id=$('mvId').value||crypto.randomUUID(), row={id,date,type,account,amount:Movements.parse($('mvAmount').value),description:$('mvDescription').value.trim(),user:movements.entries.find(r=>r.id===id)?.user||(typeof seller==='string'?seller:'')};
-      const entries=[...movements.entries.filter(r=>r.id!==id),row];
-      if(!Number.isSafeInteger(entries.reduce((n,r)=>n+r.amount,0)))throw Error('El acumulado supera el límite permitido.');
-      await persistMovements({...movements,entries});movementDefaultType='expense';$('mvDay').value=allClosings?'':date;resetMovementForm();$('mvDate').value=date;renderMovements();$('mvMessage').textContent='';
+      const quick=globalThis.cashMobile?.quickActive();
+      if(type==='sale'&&movementAdditionalSale)row.additionalSale=true;
+      const entries=Movements.withMovement(movements.entries,row);
+      await persistMovements({...movements,entries});
+      movementDefaultType='expense';
+      $('mvDay').value=allClosings?'':date;
+      resetMovementForm();
+      $('mvDate').value=date;
+      if(quick){
+        $('mvType').value=type;
+        movementAdditionalSale=!!row.additionalSale;
+        updateMovementType();
+        setMovementDescription(visibilityPreferences.get('movementDescription'));
+      }else globalThis.cashMobile?.closeForm();
+      renderMovements();
+      $('mvMessage').textContent='';
+      if(quick)$('mvAmount').focus();
     }catch(err){$('mvMessage').textContent=err.message||'No se pudo guardar.';}
   };
   $('mvCloseForm').onsubmit=async e=>{
@@ -405,7 +436,9 @@ function initializeMovements() {
 function editMovement(r) {
   if(movementBusy||!key)return;
   for(const [id,value] of Object.entries({Id:r.id,Date:r.date,Type:r.type,Account:r.account,Amount:formatInteger(r.amount),Description:r.description})) $('mv'+id).value=value;
-  setMovementDescription(movementDescriptionVisible||!!r.description);$('mvFormTitle').textContent='Editar movimiento';setMovementSaveLabel('Guardar cambios');$('mvCancel').hidden=false;updateMovementType();updateMovementDate();$('mvAmount').focus();
+  movementAdditionalSale=r.additionalSale===true;
+  globalThis.cashMobile?.openForm();
+  setMovementDescription(movementDescriptionVisible||!!r.description||!!$('mvDescription').required);$('mvFormTitle').textContent='Editar movimiento';setMovementSaveLabel('Guardar cambios');$('mvCancel').hidden=false;updateMovementType();updateMovementDate();$('mvAmount').focus();
 }
 async function deleteMovement(r) {
   if(!key||movementBusy||!confirm('¿Eliminar '+Movements.types[r.type]+' por '+money(r.amount)+'? Cambiará el saldo.'))return;
@@ -413,7 +446,10 @@ async function deleteMovement(r) {
   catch {$('mvMessage').textContent='No se pudo eliminar.';}
 }
 function movementActionIcon(label,kind,handler) {
-  const paths={eye:'M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0',edit:'M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7M16 3l5 5M10 14l3-1 9-9-3-3-9 9-1 4',delete:'M3 6h18M9 6V4h6v2M5 6l1 14h12l1-14M10 10v6M14 10v6',closing:'M8 7h8M8 11h3M8 16l3 3 5-5M4 3h16v18H4z',mail:'M3 5h18v14H3zM3 5l9 7 9-7',automatic:'M12 3v3M12 18v3M3 12h3M18 12h3M6 6l2 2M16 16l2 2M6 18l2-2M16 8l2-2M9 9h6v6H9z'};
+  const paths={
+    exclude:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M6 6l12 12',
+    include:'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M8 12h8M12 8v8',
+    eye:'M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12ZM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0',edit:'M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7M16 3l5 5M10 14l3-1 9-9-3-3-9 9-1 4',delete:'M3 6h18M9 6V4h6v2M5 6l1 14h12l1-14M10 10v6M14 10v6',closing:'M8 7h8M8 11h3M8 16l3 3 5-5M4 3h16v18H4z',mail:'M3 5h18v14H3zM3 5l9 7 9-7',automatic:'M12 3v3M12 18v3M3 12h3M18 12h3M6 6l2 2M16 16l2 2M6 18l2-2M16 8l2-2M9 9h6v6H9z'};
   const button=mvNode(handler?'button':'span',undefined,'secondary mv-action-icon'+(kind==='delete'?' mv-delete':''));
   if(handler){button.type='button';button.onclick=handler;button.disabled=movementBusy;}
   else button.setAttribute('role','img');
@@ -508,6 +544,7 @@ function renderMovementTable(day) {
     if(r.groupRows&&digitalExpanded)list.append(movementDigitalDetails(r,day));
   }
   $('mvTableTotals').textContent='Entradas: '+money(entry)+' · Salidas: '+money(exit)+' · Neto: '+money(balance)+(movementOmitted.size?' · Simulación con omisiones temporales.':'');
+  globalThis.cashMobile?.render(calculated,typeLabels,day);
   $('mvClearOmitted').hidden=!movementOmitted.size;
   for(const id of movementValueSelection.keys()){if(!movementValueCells.has(id))movementValueSelection.delete(id);else movementValueSelection.set(id,movementValueCells.get(id).value);}
   updateMovementSelection();

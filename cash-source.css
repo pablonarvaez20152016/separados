@@ -1,0 +1,80 @@
+﻿@import "tailwindcss/utilities.css" source(none);
+@source "./cash-mobile.tsx";
+@source not inline("grid hidden table transform");
+
+#digitalPaymentsView .dp-cell-status button.secondary {display:block;margin-top:var(--space-1);padding:var(--space-1) var(--space-2);white-space:normal}
+@media(max-width:767px){
+  #movementsView.cash-ready {box-shadow:none;border:0;padding:0;overflow:visible}
+  .cash-ready > :is(.mv-table-scroll,#mvRecordsTitle),.cash-ready:not(.cash-adding) #mvForm {display:none}
+  .cash-ready #mvForm {padding:var(--space-2);background:var(--surface-muted);border-radius:var(--radius-control)}
+  #movementsView.cash-ready #mvType {font-size:var(--font-input)}
+  .topbar #mvAdd:not([hidden]){min-width:var(--control-mobile);height:var(--control-mobile);font-size:24px;line-height:1}
+  main:has(#mvAdd:not([hidden])) .session-seller {display:none}
+  main:has(#mvAdd:not([hidden])) .brand-logo {max-width:44px}
+  main:has(#mvAdd:not([hidden])) .topbar h1 {font-size:var(--font-title-mobile)}
+  #mvCompact {font-size:var(--font-button);background:var(--surface);min-width:0}
+  #mvCompact button {min-height:var(--control-mobile);font-size:var(--font-button)}
+  #mvCompact .cash-tools {display:grid;grid-template-columns:minmax(0,1fr) var(--control-mobile);gap:var(--space-1)}
+  #mvCompact .cash-tools button {display:grid;place-items:center;padding:0}
+  #mvCompact .cash-fields {display:grid;gap:var(--space-1);grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+  #mvCompact .cash-tools .cash-fields {grid-template-columns:minmax(143px,1fr) minmax(0,1fr)}
+  #mvCompact .cash-fields :is(input,select){min-width:0;width:100%;max-width:100%;min-height:var(--control-mobile);padding:var(--space-1);margin:0;font-size:var(--font-input)}
+  #mvCompact .cash-caption {padding-left:var(--space-1);color:var(--text-muted);font-size:var(--font-meta)}
+  #mvCompact .cash-caption button {padding:0 var(--space-2);background:transparent;color:var(--brand-strong)}
+  #mvCompact table {border-collapse:separate;border-spacing:0;line-height:1.25;font-size:clamp(12px,3.4vw,13px)}
+  #mvCompact table :is(th,td){padding:0 2px;border:0;border-bottom:1px solid var(--border);vertical-align:middle}
+  #mvCompact table th {font-size:var(--font-meta);font-weight:500;height:30px}
+  #mvCompact thead th {position:sticky;top:var(--cash-top,60px);background:var(--surface-muted);color:var(--brand-strong);z-index:1}
+  #mvCompact .cash-day th {height:24px;color:var(--text-muted);background:var(--surface)}
+  #mvCompact .cash-row {cursor:pointer}
+  #mvCompact .cash-row button {min-height:39px;display:block;font:inherit;line-height:inherit;white-space:inherit;color:inherit;background:transparent;padding:0;border:0;text-align:inherit;border-radius:0}
+  #mvCompact .cash-row .cash-name {overflow-wrap:anywhere;text-align:left}
+  #mvCompact .cash-fit {display:flex;justify-content:flex-end;min-width:0;width:100%}
+  #mvCompact .cash-number {display:block;flex:none;transform-origin:right center}
+  #mvCompact .cash-fit {overflow:clip}
+  #mvCompact .cash-row button:focus-visible {outline:2px solid var(--brand);outline-offset:-2px}
+  #mvCompact .cash-row:active,#mvCompact button[aria-pressed=true] {background:var(--brand-soft)}
+  #mvCompact .cash-child {background:var(--surface-muted)}
+  #mvCompact .cash-child td:first-child {padding-left:var(--space-2)}
+  #mvCompact .cash-in {color:#187246}
+  #mvCompact .cash-out {color:var(--danger,#ad2727)}
+  #mvCompact .cash-dash {color:var(--text-muted)}
+  #mvCompact .cash-detail {width:min(calc(100% - 24px),420px);overflow-wrap:anywhere;max-height:85dvh}
+  #mvCompact .cash-detail dd {margin:0}
+  #mvCompact .cash-buttons {gap:var(--space-2)}
+  #movementsView.cash-ready .mv-selection-bar:not([hidden]) {position:sticky;bottom:calc(var(--mobile-nav-height) + env(safe-area-inset-bottom));background:var(--surface-muted);z-index:1}
+}
+
+@media(max-width:767px){
+  #movementsView.cash-quick #mvForm {padding:0;margin:0 0 var(--space-2);background:transparent}
+  #mvQuick .quick-types {gap:var(--space-1);margin:0 0 var(--space-1)}
+  #mvQuick .quick-types button,#mvQuick .quick-date {
+    display:flex;align-items:center;justify-content:center;margin:0;padding:0;
+    border:1px solid var(--border);border-radius:var(--radius-control);
+    background:var(--surface);color:var(--text-muted);font-size:var(--font-button);
+    font-weight:500;height:var(--control-mobile);min-width:var(--control-mobile);
+  }
+  #mvQuick .quick-types button {flex:1 1 0}
+  #mvQuick .quick-types button[aria-pressed=true],
+  #movementsView.cash-quick #mvDescriptionToggle[aria-expanded=true] {
+    color:var(--brand-strong);background:var(--brand-soft);box-shadow:inset 0 0 0 1px var(--brand-strong);font-weight:600
+  }
+  #mvQuick .quick-date {position:relative;flex-direction:column;color:var(--brand-strong);font-size:var(--font-meta);font-variant-numeric:tabular-nums}
+  #mvQuick .quick-date input {position:absolute;inset:-1px;width:calc(100% + 2px);height:calc(100% + 2px);min-width:0;opacity:0;padding:0;margin:0;cursor:pointer}
+  #mvQuick .quick-date input::-webkit-calendar-picker-indicator {position:absolute;inset:0;width:100%;height:100%;margin:0;padding:0;cursor:pointer}
+  #mvQuick label:focus-within,#mvQuick button:focus-visible {outline:2px solid var(--brand);outline-offset:1px}
+  #movementsView.cash-quick .mv-entry-row {display:flex;align-items:center;gap:var(--space-1);flex-wrap:nowrap;margin:0;padding:0}
+  #movementsView.cash-quick :is(.mv-field-type,.mv-field-date,#mvAccountLabel,#mvCancel){display:none}
+  #movementsView.cash-quick #mvForm .mv-entry-row > .mv-field-amount {flex:1 1 0;min-width:0;font-size:0;margin:0}
+  #movementsView.cash-quick .mv-entry-actions {display:contents}
+  #movementsView.cash-quick #mvDescriptionDetails {order:1;min-width:0;flex:1.2 1 0;margin:0;padding:0}
+  #movementsView.cash-quick #mvDescriptionDetails label {position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+  #movementsView.cash-quick :is(#mvAmount,#mvDescription) {height:var(--control-mobile);min-height:var(--control-mobile);padding:0 6px;margin:0;min-width:0;font-size:var(--font-input)}
+  #movementsView.cash-quick #mvDescriptionToggle {order:2}
+  #movementsView.cash-quick #mvSave {order:3}
+  #movementsView.cash-quick :is(#mvDescriptionToggle,#mvSave) {flex:0 0 var(--control-mobile);width:var(--control-mobile);height:var(--control-mobile)}
+  @media(max-width:359px){
+    #mvQuick .quick-types button {font-size:var(--font-meta)}
+    #movementsView.cash-quick :is(#mvAmount,#mvDescription)::placeholder {font-size:var(--font-button)}
+  }
+}

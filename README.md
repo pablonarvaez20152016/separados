@@ -2,6 +2,14 @@
 
 Aplicación independiente para controlar separados y abonos. El proyecto original no se modifica ni se conecta automáticamente: los registros deben ingresarse o importarse desde una copia de esta aplicación. Los abonos aquí registrados **no actualizan caja, inventario ni el sistema existente**.
 
+## Vista móvil de Movimientos
+
+El componente React de `cash-mobile.tsx` usa los movimientos calculados por `movements.js`. El formulario, los filtros y las operaciones de caja se comparten con escritorio. En el móvil usa **+** para registrar, toca la fila para ver el detalle y abre **Ver pagos** en Ventas digitales para desplegar el grupo. **Σ Sumar** activa la selección de importes.
+
+Los archivos compilados `cash-mobile.js` y `cash-mobile.css` se sirven localmente y se incluyen en GitHub Pages. Para modificar el componente o sus estilos en `cash-source.css`, ejecuta `npm ci` y después `npm run build` con Node.js 24. Incluye ambos archivos generados al publicar cambios. No hace falta instalar dependencias para abrir la versión ya compilada.
+
+Ejecuta `npm run test:mobile` con Microsoft Edge instalado para probar en un perfil temporal con datos ficticios. La prueba incluye anchos de 320, 360, 390, 412 y 767 px y la transición a escritorio. Usa `BROWSER_CHANNEL` para indicar otro canal de Chromium disponible en Playwright.
+
 ## Publicar en GitHub Pages
 
 1. Crea un repositorio llamado `separados` y sube el contenido de esta carpeta a su raíz. No incluyas copias de seguridad ni contraseñas en el repositorio.
