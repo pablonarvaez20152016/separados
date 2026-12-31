@@ -7,7 +7,8 @@ const Movements = (() => {
   function normalizeDigitalRows(rows) {
     const unique=new Map();
     for(const r of rows)if(r&&typeof r.id==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(r.id)&&amount(r.amount)&&r.amount>0&&!unique.has(r.id))unique.set(r.id,{
-      id:r.id,amount:r.amount,payer:String(r.payer||'').slice(0,160),reference:String(r.reference||'').slice(0,80),verified:r.verified===true,
+      id:r.id,amount:r.amount,payer:String(r.payer||'').slice(0,160),reference:String(r.reference||'').slice(0,80),verified:r.ambiguous!==true&&r.verified===true,
+      ...(r.ambiguous===true?{ambiguous:true}:{}),
       ...(['nequi','bold'].includes(r.provider)?{provider:r.provider}:{}),
       ...(typeof r.referenceKey==='string'&&/^(?:nequi|bold):[A-Z0-9._/-]{3,100}$/i.test(r.referenceKey)?{referenceKey:r.referenceKey}:{})
     });
@@ -105,7 +106,7 @@ const Movements = (() => {
       const platform=payment.provider==='bold'?'Bold':'Nequi';
       rows.push({key:'digital:'+day+':'+payment.id,date:day,type:'digitalDaily',account:'digital',category:'Digital del día',
         concept:payment.payer||(payment.provider==='bold'?'Pago Bold':'Pago digital'),entry:payment.amount,exit:0,user:snapshot.user,
-        note:(payment.verified?'Verificado en '+platform+' (manual)':'Detectado por correo')+' · '+platform+(payment.reference?' · Ref.: '+payment.reference:''),synthetic:true});
+        note:(payment.ambiguous?'Pendiente \u00b7 ambiguo':payment.verified?'Verificado en '+platform+' (manual)':'Detectado por correo')+' · '+platform+(payment.reference?' · Ref.: '+payment.reference:''),synthetic:true});
     }
     else if(snapshot) rows.push({key:'digital:'+day,date:day,type:'digitalDaily',account:'digital',category:'Digital del día',concept:'Pagos digitales verificados del día',entry:snapshot.amount,exit:0,user:snapshot.user,note:'Resumen de Gmail. Actualizar desde Pagos digitales.',synthetic:true});
     if(reconciliation.pending) rows.push({key:'closing:'+day,date:day,type:'closingDigital',account:'digital',category:'Digital pendiente de desglose',concept:'Digital de cierre pendiente de desglose',entry:reconciliation.pending,exit:0,user:state.closings.find(r=>r.date===day)?.user||'',note:'Diferencia del cierre. Se reduce al registrar pagos digitales faltantes.',synthetic:true});

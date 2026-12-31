@@ -42,6 +42,21 @@ async function run(){
   await f.get('dpRefresh').onclick();assert.equal(f.transfers.at(-1).rows.length,1);
   f.state.decisions=[{account:'store@example.test',id:'msg1',state:'excluded'}];await f.get('dpRefresh').onclick();assert.equal(f.transfers.at(-1).rows.length,0);
   f.setFailTransfer(true);await f.get('dpRefresh').onclick();assert.match(f.get('dpMessage').textContent,/Movimientos/);
+  const pendingMessage=message('pending1');
+  pendingMessage.payload.body.data=Buffer.from(body.replace('QR Negocios Bre-B','Otro formato')).toString('base64url');
+  f=fixture({messages:[pendingMessage]});f.controller.setActive(true);f.get('dpDate').value='2026-12-27';
+  await f.authorize();await new Promise(setImmediate);
+  f.get('dpToggleDetected').onclick();
+  assert.equal(f.get('dpDetected').textContent,'300000');
+  assert.equal(f.get('dpTableTotal').textContent,'300000');
+  assert.equal(f.get('dpVerified').textContent,'0');
+  assert.equal(f.get('dpPending').textContent,'1');
+  assert.equal(f.transfers[0].rows[0].ambiguous,true);
+  assert.equal(f.transfers[0].rows[0].verified,false);
+  f.state.decisions=[{account:'store@example.test',id:'pending1',state:'excluded'}];
+  await f.get('dpRefresh').onclick();
+  assert.equal(f.get('dpDetected').textContent,'0');
+  assert.equal(f.transfers.at(-1).rows.length,0);
   const boldSubject='Compra por $125.000 en Tienda Ficticia';
   const boldBody=['---------- Forwarded message ---------','De: Bold <no-responder@bold.co>','Subject: '+boldSubject,
     'Transacción aprobada','$ 125.000','Tienda Ficticia','2026/12/24 16:29:02',

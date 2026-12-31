@@ -2334,21 +2334,32 @@ const DigitalPayments = (() => {
     const referenceKey = trusted && (reference || transactionId) ? 'nequi:'+(reference || transactionId).toUpperCase() : '';
     return {id,receivedAt,transactionAt,payer,entity,provider:'nequi',amount,reference,transactionId,referenceKey,kind,reason};
   }
+  function hasPaymentAmount(row) {
+    return (row.kind === 'received' || row.kind === 'ambiguous') &&
+      Number.isSafeInteger(row.amount) && row.amount > 0;
+  }
+  function paymentKey(row) {
+    if (row.referenceKey) return row.referenceKey;
+    const ref = row.provider === 'bold' ? row.transactionId : row.reference || row.transactionId;
+    return ref ? row.provider + ':' + ref.toUpperCase() : '';
+  }
   function deduplicate(rows) {
     const byId = new Map();
     for (const item of rows) if (!byId.has(item.id)) byId.set(item.id, {...item});
     const groups = new Map(), result = [];
     for (const item of byId.values()) {
-      if (!item.referenceKey || item.kind !== 'received') {result.push(item); continue;}
-      const group = groups.get(item.referenceKey) || [];
-      group.push(item); groups.set(item.referenceKey, group);
+      const key = paymentKey(item);
+      if (!key) {result.push(item); continue;}
+      const group = groups.get(key) || [];
+      group.push(item); groups.set(key, group);
     }
     for (const group of groups.values()) {
-      group.sort((a,b) => a.receivedAt-b.receivedAt || a.id.localeCompare(b.id));
-      const amounts = new Set(group.map(row => row.amount));
+      group.sort((a,b) => Number(b.kind === 'received')-Number(a.kind === 'received') || a.receivedAt-b.receivedAt || a.id.localeCompare(b.id));
+      const amounts = new Set(group.filter(hasPaymentAmount).map(row => row.amount));
+      const preferred = group.find(hasPaymentAmount) || group[0];
       if (amounts.size > 1) {
         result.push({...group[0], amount:null, kind:'ambiguous', reason:'La misma referencia aparece con valores diferentes.', aliases:group.map(row=>row.id)});
-      } else result.push({...group[0], aliases:group.map(row=>row.id)});
+      } else result.push({...preferred, aliases:group.map(row=>row.id)});
     }
     return result.sort((a,b) => (b.transactionAt??b.receivedAt)-(a.transactionAt??a.receivedAt) || a.id.localeCompare(b.id));
   }
@@ -2363,9 +2374,10 @@ const DigitalPayments = (() => {
     for (const row of rows) {
       const decision = decisionFor(row, state);
       if (decision === 'excluded') { excluded++; continue; }
-      if (row.kind !== 'received') {ambiguous++; pending++; continue;}
+      if (row.kind === 'ambiguous') ambiguous++;
+      if (!hasPaymentAmount(row)) {pending++; continue;}
       detected += row.amount; count++;
-      if (decision === 'verified') verified += row.amount;
+      if (row.kind === 'received' && decision === 'verified') verified += row.amount;
       else pending++;
     }
     return {detected,verified,count,pending,ambiguous,excluded};
@@ -2413,11 +2425,11 @@ const DigitalPayments = (() => {
       for(const snapshot of savedDays()){
         const dailyLive=live.filter(row=>civilDate(row.transactionAt??row.receivedAt)===snapshot.date);
         for(const row of snapshot.rows||[]){
-          const referenceKey=row.referenceKey||(row.reference?'nequi:'+row.reference:'');
+          const referenceKey=row.referenceKey||(row.provider!=='bold'&&row.reference?'nequi:'+row.reference:'');
           if(live.some(item=>item.id===row.id||referenceKey&&item.referenceKey===referenceKey))continue;
-          saved.push({...row,referenceKey,kind:'received',entity:row.provider==='bold'?'Bold':'',savedDate:snapshot.date,receivedAt:Date.parse(snapshot.date+'T00:00:00-05:00')});
+          saved.push({...row,referenceKey,kind:row.ambiguous?'ambiguous':'received',entity:row.provider==='bold'?'Bold':'',savedDate:snapshot.date,receivedAt:Date.parse(snapshot.date+'T00:00:00-05:00')});
         }
-        if(!snapshot.rows?.length&&snapshot.amount>0&&!dailyLive.some(row=>row.kind==='received'))saved.push({id:'saved_'+snapshot.date,amount:snapshot.amount,kind:'received',legacy:true,savedDate:snapshot.date,payer:'Total digital guardado',entity:'',reference:'',receivedAt:Date.parse(snapshot.date+'T00:00:00-05:00')});
+        if(!snapshot.rows?.length&&snapshot.amount>0&&!dailyLive.some(hasPaymentAmount))saved.push({id:'saved_'+snapshot.date,amount:snapshot.amount,kind:'received',legacy:true,savedDate:snapshot.date,payer:'Total digital guardado',entity:'',reference:'',receivedAt:Date.parse(snapshot.date+'T00:00:00-05:00')});
       }
       return deduplicate([...live,...saved]);
     }
@@ -2569,8 +2581,9 @@ const DigitalPayments = (() => {
         if(epoch!==requestEpoch||!active||!unlocked())return;
         const daily=candidates.filter(row=>civilDate(row.transactionAt??row.receivedAt)===day);
         if(!daily.length&&displayRows().some(row=>row.legacy&&row.savedDate===day))continue;
-        const rows=daily.filter(row=>row.kind==='received'&&decisionFor(row,state)!=='excluded').map(row=>({id:row.id,amount:row.amount,payer:row.payer,reference:row.reference||row.transactionId,referenceKey:row.referenceKey,provider:row.provider,verified:decisionFor(row,state)==='verified'}));
-        const excluded=daily.filter(row=>decisionFor(row,state)==='excluded').map(row=>({id:row.id,reference:row.reference||row.transactionId,referenceKey:row.referenceKey,provider:row.provider}));
+        const rows=daily.filter(row=>hasPaymentAmount(row)&&decisionFor(row,state)!=='excluded').map(row=>({id:row.id,amount:row.amount,payer:row.payer,reference:row.reference||row.transactionId,referenceKey:paymentKey(row),provider:row.provider,
+          ...(row.kind==='ambiguous'?{ambiguous:true}:{}),verified:row.kind==='received'&&decisionFor(row,state)==='verified'}));
+        const excluded=daily.filter(row=>decisionFor(row,state)==='excluded'||!hasPaymentAmount(row)).map(row=>({id:row.id,reference:row.reference||row.transactionId,referenceKey:paymentKey(row),provider:row.provider}));
         await syncMovements({day,rows,excluded,account:state.config.account,updated:lastUpdated});
       }
     }
@@ -2669,7 +2682,7 @@ const DigitalPayments = (() => {
       const visibilityLabel=(detectedVisible?'Ocultar':'Mostrar')+' total detectado por correo';el('ToggleDetected').setAttribute('aria-label',visibilityLabel);el('ToggleDetected').title=visibilityLabel;
       el('Verified').textContent=hasData?money(summary.verified):'—';
       el('Count').textContent=hasData?formatInteger(summary.count):'—';el('Pending').textContent=hasData?formatInteger(summary.pending):'—';
-      el('Excluded').textContent=hasData&& (summary.excluded||summary.ambiguous)?formatInteger(summary.excluded)+' excluidos · '+formatInteger(summary.ambiguous)+' ambiguos':'';
+      el('Excluded').textContent=hasData&& (summary.excluded||summary.ambiguous)?formatInteger(summary.excluded)+' excluidos · '+formatInteger(summary.ambiguous)+' ambiguos'+(summary.ambiguous?' (se suman si tienen importe)':''):'';
       el('Excluded').hidden=!el('Excluded').textContent;
       const query=normalize(searchInput.value).trim();
       const list=el('List'); list.replaceChildren();list.setAttribute('aria-busy',String(refreshing));
